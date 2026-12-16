@@ -1,0 +1,43 @@
+import { env } from '../../utils/env';
+
+export const API_CONFIG = {
+  baseUrl: env.apiBaseUrl,
+  appEnv: env.appEnv,
+  timeoutMs: 15_000,
+  correlationHeader: 'X-Correlation-Id',
+  adminKeyHeader: 'X-Admin-Key',
+  authorizationHeader: 'Authorization',
+  csrfHeader: 'X-CSRF-Token',
+} as const;
+
+export const API_ENDPOINTS = {
+  healthLive: '/health/live',
+  healthReady: '/health/ready',
+  systemInfo: '/api/v1/system/info',
+  authLogin: '/api/v1/auth/login',
+  authMfaVerify: '/api/v1/auth/mfa/verify',
+  authMfaStatus: '/api/v1/auth/mfa/status',
+  authMfaEnroll: '/api/v1/auth/mfa/enroll',
+  authMfaEnrollConfirm: '/api/v1/auth/mfa/enroll/confirm',
+  authMfaRecoveryRegenerate: '/api/v1/auth/mfa/recovery-codes/regenerate',
+  authMfaDisable: '/api/v1/auth/mfa/disable',
+  authRefresh: '/api/v1/auth/refresh',
+  authLogout: '/api/v1/auth/logout',
+  authMe: '/api/v1/auth/me',
+  authChangePassword: '/api/v1/auth/change-password',
+  authForgotPassword: '/api/v1/auth/forgot-password',
+  authResetPassword: '/api/v1/auth/reset-password',
+  adminUsers: '/api/v1/admin/users',
+  adminUserResetMfa: (userId: string) => `/api/v1/admin/users/${userId}/mfa/reset`,
+  adminMerchants: '/api/v1/admin/merchants',
+  adminPayments: '/api/v1/admin/payments',
+  adminTransactions: '/api/v1/admin/transactions',
+  adminRefunds: '/api/v1/admin/refunds',
+  adminWebhookEndpoints: '/api/v1/admin/webhooks/endpoints',
+  adminWebhookDeliveries: '/api/v1/admin/webhooks/deliveries',
+  merchantMe: '/api/v1/merchant/me',
+  merchantCredentials: '/api/v1/merchant/credentials',
+  payments: '/api/v1/payments',
+  webhooksEndpoints: '/api/v1/webhooks/endpoints',
+  webhooksDeliveries: '/api/v1/webhooks/deliveries',
+} as const;

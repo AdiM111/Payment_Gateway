@@ -1,0 +1,249 @@
+# Enterprise Staging / Local Container Integration Docker Compose Orchestration.
+# NEVER commit real secrets (.env files are excluded by .gitignore and .dockerignore).
+# - SQL Server sits strictly on the isolated internal network (`gateway-db`, internal: true) with no host ports.
+# - `migrator` applies EF Core migrations once under SQL Server __EFMigrationsLock before `api` or `worker` start.
+# - External HTTP ingress enters strictly through Nginx (`frontend`) on ${FRONTEND_PORT:-3000} -> 8080.
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: pg-sqlserver
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}"
+      MSSQL_PID: "${MSSQL_PID:-Developer}"
+    expose:
+      - "1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+      - sqlserver_backup:/var/opt/mssql/backup
+    networks:
+      - gateway-db
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 2048M
+        reservations:
+          memory: 1024M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+  migrator:
+    build:
+      context: .
+      dockerfile: src/PaymentGateway.API/Dockerfile
+    container_name: pg-migrator
+    restart: "no"
+    command: ["--migrate-only"]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Staging}"
+      ConnectionStrings__Payments: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-PaymentGatewayDb_Staging};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=${SQL_TRUST_SERVER_CERT:-True};Encrypt=True;"
+    networks:
+      - gateway-db
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: .
+      dockerfile: src/PaymentGateway.API/Dockerfile
+    container_name: pg-api
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Staging}"
+      ConnectionStrings__Payments: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-PaymentGatewayDb_Staging};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=${SQL_TRUST_SERVER_CERT:-True};Encrypt=True;"
+      Jwt__SigningKey: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env (32+ bytes)}"
+      Security__MerchantCredentialPepper: "${MERCHANT_CREDENTIAL_PEPPER:?Set MERCHANT_CREDENTIAL_PEPPER in .env}"
+      Security__WebhookSecretEncryptionKey: "${WEBHOOK_SECRET_ENCRYPTION_KEY:?Set 32-byte base64 key in .env}"
+      Security__MfaEncryptionKey: "${MFA_ENCRYPTION_KEY:-${WEBHOOK_SECRET_ENCRYPTION_KEY}}"
+      Email__Provider: "${EMAIL_PROVIDER:-DevelopmentLog}"
+      Email__SenderEmail: "${EMAIL_SENDER_EMAIL:-security@localhost.local}"
+      Email__PublicBaseUrl: "${EMAIL_PUBLIC_BASE_URL:-http://localhost:3000}"
+      Email__SendGrid__ApiKey: "${EMAIL_SENDGRID_API_KEY:-}"
+      Mfa__EnforceStrictAccess: "${MFA_ENFORCE_STRICT_ACCESS:-true}"
+      Cors__AllowedOrigins__0: "${CORS_ALLOWED_ORIGIN:-http://localhost:3000}"
+      AuthCookies__ForceSecureCookies: "${AUTH_FORCE_SECURE_COOKIES:-true}"
+      ReverseProxy__TrustProxyHeaders: "true"
+      ReverseProxy__EnableHttpsRedirection: "false"
+      Swagger__Enabled: "${SWAGGER_ENABLED:-false}"
+      AdminAuth__Enabled: "${ADMIN_AUTH_ENABLED:-false}"
+      AdminAuth__AllowStaticProvisioningKey: "${ALLOW_STATIC_PROVISIONING_KEY:-false}"
+      AdminAuth__ProvisioningKey: "${ADMIN_PROVISIONING_KEY:-}"
+      DevSeedAdmin__Enabled: "false"
+      Providers__Razorpay__Enabled: "${RAZORPAY_ENABLED:-false}"
+      Providers__Razorpay__Mode: "${RAZORPAY_MODE:-Sandbox}"
+      Providers__Razorpay__KeyId: "${RAZORPAY_KEY_ID:-}"
+      Providers__Razorpay__KeySecret: "${RAZORPAY_KEY_SECRET:-}"
+      Providers__Razorpay__WebhookSecret: "${RAZORPAY_WEBHOOK_SECRET:-}"
+    expose:
+      - "8080"
+    networks:
+      - gateway-db
+      - gateway-app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  worker:
+    build:
+      context: .
+      dockerfile: src/PaymentGateway.Worker/Dockerfile
+    container_name: pg-worker
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      DOTNET_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Staging}"
+      ConnectionStrings__Payments: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-PaymentGatewayDb_Staging};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=${SQL_TRUST_SERVER_CERT:-True};Encrypt=True;"
+      Security__WebhookSecretEncryptionKey: "${WEBHOOK_SECRET_ENCRYPTION_KEY:?Set 32-byte base64 key in .env}"
+      Webhooks__Outbound__RequireHttps: "${WEBHOOKS_REQUIRE_HTTPS:-true}"
+      Providers__Razorpay__Enabled: "${RAZORPAY_ENABLED:-false}"
+      Providers__Razorpay__Mode: "${RAZORPAY_MODE:-Sandbox}"
+      Providers__Razorpay__KeyId: "${RAZORPAY_KEY_ID:-}"
+      Providers__Razorpay__KeySecret: "${RAZORPAY_KEY_SECRET:-}"
+      Providers__Razorpay__WebhookSecret: "${RAZORPAY_WEBHOOK_SECRET:-}"
+    networks:
+      - gateway-db
+      - gateway-app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "sh", "-c", "grep -qa PaymentGateway.Worker.dll /proc/1/cmdline && find /tmp/pg-worker-health.json -type f -mmin -2 | grep -q . && grep -q '\"healthy\":true' /tmp/pg-worker-health.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: PaymentGateway.Frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ""
+        VITE_APP_ENV: "${VITE_APP_ENV:-staging}"
+    container_name: pg-frontend
+    restart: unless-stopped
+    stop_grace_period: 15s
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:8080"
+    networks:
+      - gateway-app
+      - gateway-edge
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m
+      - /var/run:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  gateway-db:
+    driver: bridge
+    internal: true
+  gateway-app:
+    driver: bridge
+  gateway-edge:
+    driver: bridge
+
+volumes:
+  sqlserver_data:
+  sqlserver_backup:
