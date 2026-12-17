@@ -1,11 +1,14 @@
 import { lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardLayout } from '../layouts/DashboardLayout';
-import { DashboardPage } from '../pages/Dashboard/DashboardPage';
 import { LoginPage } from '../pages/Login/LoginPage';
 import { ForgotPasswordPage } from '../pages/Login/ForgotPasswordPage';
 import { ResetPasswordPage } from '../pages/Login/ResetPasswordPage';
 import { ProtectedRoute } from './ProtectedRoute';
+
+const DashboardPage = lazy(() =>
+  import('../pages/Dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
 
 const ChangePasswordPage = lazy(() =>
   import('../pages/Login/ChangePasswordPage').then((m) => ({ default: m.ChangePasswordPage })),

@@ -75,3 +75,12 @@
 5. **Docker Engine unavailable on Windows workstation:**
    - **Cause:** Docker Desktop / container engine is not installed or stopped locally.
    - **Resolution:** Install/start Docker Engine (with WSL2 backend on Windows) or execute the CI workflow on GitHub Actions Linux runners, then run `docker compose build` and `docker compose up -d` from `d:\Payment Gateway project`.
+
+## Phase 7.20 — Observability, Correlation ID & Monitoring Troubleshooting
+
+1. **Correlating a Frontend API Failure with Server Logs / Audit Entries:**
+   - Check the **Correlation ID** printed inside the UI `ErrorBanner`, `ErrorBoundary`, or **Frontend Session Diagnostics** panel at `/admin/logs`, then enter it in the **Recent Application Logs** (`Correlation ID search`) or **Audit Logs** filter. Every `X-Correlation-Id` response header matches the backend `CorrelationId` Serilog property.
+2. **Recent Application Logs Panel Empty After API Restart in Read-Only Container:**
+   - In read-only containers (`read_only: true`), `Observability:LogDirectory` can point to `/tmp/logs` or rely on the in-memory bounded ring buffer (`ApplicationLogStore`); historical file logs before restart are retained on stdout / collector when file logging is disabled.
+3. **`Observability:OtlpEndpoint` Set When Collector Is Offline:**
+   - OTLP export runs asynchronously without throwing on startup; `/health/live` and `/health/ready` remain healthy and payment processing is unaffected. Remove or clear `Observability:OtlpEndpoint` for standalone local development.

@@ -324,9 +324,11 @@ describe('Phase 7 Frontend Modules Integration', () => {
 
     const user = await loginAsMerchant();
 
-    // Dashboard shows real computed stats and missing cross-merchant API notice
+    // Dashboard shows real computed stats and no obsolete missing-API warning
     expect(await screen.findByText('100%')).toBeInTheDocument();
-    expect(screen.getByText(/GET \/api\/v1\/admin\/dashboard\/summary/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Server-side cross-merchant aggregation & refund summary endpoints missing/i),
+    ).not.toBeInTheDocument();
 
     // Payments page + prohibited card data validation
     await user.click(screen.getByRole('link', { name: 'Payments' }));

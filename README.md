@@ -1,5 +1,9 @@
 # Enterprise Payment Gateway Platform
 
+[![Payment Gateway CI](https://github.com/AdiM111/Payment_Gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/AdiM111/Payment_Gateway/actions/workflows/ci.yml)
+[![Docker Build Validation](https://github.com/AdiM111/Payment_Gateway/actions/workflows/docker-validation.yml/badge.svg)](https://github.com/AdiM111/Payment_Gateway/actions/workflows/docker-validation.yml)
+[![Dependency Security Audit](https://github.com/AdiM111/Payment_Gateway/actions/workflows/security-audit.yml/badge.svg)](https://github.com/AdiM111/Payment_Gateway/actions/workflows/security-audit.yml)
+
 A modular-monolith Payment Orchestration Platform built with **.NET 10**, **ASP.NET Core 10**, **Entity Framework Core 10 (SQL Server 2022)**, **Serilog**, **xUnit**, and **React 19 + TypeScript + Vite**.
 
 ---
@@ -207,6 +211,9 @@ npm --prefix PaymentGateway.Frontend run test:e2e
 
 See [TESTING.md](TESTING.md) and [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for details.
 
+### Automated CI/CD Pipeline
+GitHub Actions validates backend/frontend builds, SQL Server integration tests, coverage thresholds, Playwright Chromium E2E, Docker Compose/Buildx + Trivy scans, and NuGet/npm security audits across [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`docker-validation.yml`](.github/workflows/docker-validation.yml), and [`security-audit.yml`](.github/workflows/security-audit.yml). See **[CI_CD.md](CI_CD.md)** for branch protection, environments, secrets checklist, and GHCR notes.
+
 ---
 
 ## 19. Environment Variable Reference
@@ -223,10 +230,13 @@ Complete configuration matrix across `Development`, `Testing`, `Staging`, `Produ
 
 ---
 
-## 21. API Documentation Location
+## 21. API & Enterprise Handover Documentation
 
 - Complete endpoint contracts, scopes, headers, idempotency rules, and status codes: **[API_DOCUMENTATION.md](API_DOCUMENTATION.md)**
 - Interactive Swagger / OpenAPI UI (enabled strictly in `Development` when configured): `http://localhost:5085/swagger`
+- Compliance, Governance & Financial Controls: **[COMPLIANCE_GOVERNANCE.md](COMPLIANCE_GOVERNANCE.md)**, **[PAYMENT_CERTIFICATION.md](PAYMENT_CERTIFICATION.md)**
+- Operations, Backup/DR & Performance: **[DISASTER_RECOVERY.md](DISASTER_RECOVERY.md)**, **[PERFORMANCE_TESTING.md](PERFORMANCE_TESTING.md)**
+- Final UAT & Project Handover: **[UAT_ACCEPTANCE.md](UAT_ACCEPTANCE.md)**, **[FINAL_HANDOVER.md](FINAL_HANDOVER.md)**
 
 ---
 

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using PaymentGateway.Application.Interfaces;
 using PaymentGateway.Infrastructure.Logging;
 using PaymentGateway.Worker.Configurations;
 using PaymentGateway.Worker.Services;
@@ -7,14 +8,16 @@ using Serilog.Context;
 namespace PaymentGateway.Worker.Workers;
 
 /// <summary>
-/// Foundation background worker shell.
-/// Outbox dispatch, merchant webhook retries, and reconciliation workers will be added in later phases.
+/// Foundation background worker shell running heartbeats and bounded expired-record cleanup.
 /// </summary>
 public sealed class GatewayFoundationWorker : BackgroundService
 {
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(10);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly WorkerOptions _options;
     private readonly ILogger<GatewayFoundationWorker> _logger;
+    private DateTimeOffset _lastPruneUtc = DateTimeOffset.MinValue;
 
     public GatewayFoundationWorker(
         IServiceScopeFactory scopeFactory,
@@ -80,6 +83,18 @@ public sealed class GatewayFoundationWorker : BackgroundService
             try
             {
                 await reporter.ReportCycleAsync(cycleCorrelationId, intervalSeconds, cancellationToken);
+
+                var now = DateTimeOffset.UtcNow;
+                if (now - _lastPruneUtc >= PruneInterval)
+                {
+                    var idempotency = scope.ServiceProvider.GetRequiredService<IIdempotencyService>();
+                    var deletedCount = await idempotency.PruneExpiredAsync(500, cancellationToken);
+                    _lastPruneUtc = now;
+                    if (deletedCount > 0)
+                    {
+                        _logger.LogInformation("Pruned {DeletedCount} expired idempotency records.", deletedCount);
+                    }
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

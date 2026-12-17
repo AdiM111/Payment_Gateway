@@ -1,6 +1,7 @@
 import type {
   CreateMerchantRequest,
   MerchantDto,
+  MerchantSortField as GatewayMerchantSortField,
 } from '../types/gateway';
 
 export interface MerchantFormValues {
@@ -9,6 +10,11 @@ export interface MerchantFormValues {
   defaultProvider: string;
   maxAmount: string;
   allowedDomains: string;
+  contactPerson?: string;
+  email?: string;
+  phone?: string;
+  businessAddress?: string;
+  businessType?: string;
 }
 
 export const EMPTY_MERCHANT_FORM: MerchantFormValues = {
@@ -17,6 +23,11 @@ export const EMPTY_MERCHANT_FORM: MerchantFormValues = {
   defaultProvider: 'mock',
   maxAmount: '',
   allowedDomains: '',
+  contactPerson: '',
+  email: '',
+  phone: '',
+  businessAddress: '',
+  businessType: '',
 };
 
 export function merchantDtoToFormValues(merchant: MerchantDto): MerchantFormValues {
@@ -29,6 +40,11 @@ export function merchantDtoToFormValues(merchant: MerchantDto): MerchantFormValu
         ? String(merchant.maxPaymentAmountMinorUnits)
         : '',
     allowedDomains: merchant.allowedReturnDomains.join(', '),
+    contactPerson: merchant.contactPerson ?? '',
+    email: merchant.email ?? '',
+    phone: merchant.phone ?? '',
+    businessAddress: merchant.businessAddress ?? '',
+    businessType: merchant.businessType ?? '',
   };
 }
 
@@ -90,6 +106,38 @@ export function validateAndBuildMerchantRequest(
     };
   }
 
+  const contactPerson = (values.contactPerson ?? '').trim();
+  if (contactPerson.length > 150) {
+    return { valid: false, error: 'Contact person must not exceed 150 characters.' };
+  }
+
+  const email = (values.email ?? '').trim();
+  if (email) {
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { valid: false, error: 'Please enter a valid contact email address.' };
+    }
+  }
+
+  const phone = (values.phone ?? '').trim();
+  if (phone) {
+    if (phone.length > 32 || !/^\+?[0-9\s\-()]{6,32}$/.test(phone)) {
+      return {
+        valid: false,
+        error: 'Phone number must be 6-32 characters (digits, spaces, +, -, or parentheses).',
+      };
+    }
+  }
+
+  const businessAddress = (values.businessAddress ?? '').trim();
+  if (businessAddress.length > 500) {
+    return { valid: false, error: 'Business address must not exceed 500 characters.' };
+  }
+
+  const businessType = (values.businessType ?? '').trim();
+  if (businessType.length > 100) {
+    return { valid: false, error: 'Business type must not exceed 100 characters.' };
+  }
+
   return {
     valid: true,
     payload: {
@@ -98,11 +146,16 @@ export function validateAndBuildMerchantRequest(
       defaultProvider: defaultProvider || null,
       maxPaymentAmountMinorUnits: maxAmount,
       allowedReturnDomains: domains.length > 0 ? Array.from(new Set(domains)) : null,
+      contactPerson: contactPerson || null,
+      email: email || null,
+      phone: phone || null,
+      businessAddress: businessAddress || null,
+      businessType: businessType || null,
     },
   };
 }
 
-export type MerchantSortField = 'createdAtUtc' | 'name' | 'status';
+export type MerchantSortField = GatewayMerchantSortField;
 export type SortDirection = 'asc' | 'desc';
 
 export interface MerchantListFilterOptions {
@@ -125,9 +178,13 @@ export function filterAndSortMerchants(
 
   const filtered = merchants.filter((m) => {
     if (q) {
-      const matchesNameOrId =
-        m.name.toLowerCase().includes(q) || m.publicId.toLowerCase().includes(q);
-      if (!matchesNameOrId) return false;
+      const matches =
+        m.name.toLowerCase().includes(q) ||
+        m.publicId.toLowerCase().includes(q) ||
+        (m.email?.toLowerCase().includes(q) ?? false) ||
+        (m.contactPerson?.toLowerCase().includes(q) ?? false) ||
+        (m.phone?.toLowerCase().includes(q) ?? false);
+      if (!matches) return false;
     }
 
     if (statusFilter && m.status.toLowerCase() !== statusFilter) {
@@ -152,6 +209,11 @@ export function filterAndSortMerchants(
     }
     if (options.sortField === 'status') {
       return a.status.localeCompare(b.status) * factor;
+    }
+    if (options.sortField === 'updatedAtUtc') {
+      const aTime = a.updatedAtUtc ? Date.parse(a.updatedAtUtc) : 0;
+      const bTime = b.updatedAtUtc ? Date.parse(b.updatedAtUtc) : 0;
+      return (aTime - bTime) * factor;
     }
     return (Date.parse(a.createdAtUtc) - Date.parse(b.createdAtUtc)) * factor;
   });

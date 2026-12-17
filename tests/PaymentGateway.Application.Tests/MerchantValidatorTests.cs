@@ -96,4 +96,76 @@ public sealed class MerchantValidatorTests
         Assert.False(validator.Validate(new AdminListApiCredentialsQuery(25, Status: "Deleted")).IsValid);
         Assert.False(validator.Validate(new AdminListApiCredentialsQuery(25, SortDirection: "up")).IsValid);
     }
+
+    [Fact]
+    public void CreateAndUpdateMerchantValidators_ShouldValidateBusinessProfileFields()
+    {
+        var createValidator = new CreateMerchantRequestValidator();
+        var updateValidator = new UpdateMerchantRequestValidator();
+
+        var validCreate = new CreateMerchantRequest(
+            "Acme Global",
+            ["USD", "EUR"],
+            "mock",
+            100_000,
+            ["checkout.acme.com"],
+            "Jane Doe",
+            "ops@acme.com",
+            "+1 555-010-9900",
+            "100 Market St, San Francisco, CA",
+            "E-Commerce");
+
+        Assert.True(createValidator.Validate(validCreate).IsValid);
+
+        var invalidEmail = validCreate with { Email = "not-an-email" };
+        Assert.False(createValidator.Validate(invalidEmail).IsValid);
+
+        var invalidPhone = validCreate with { Phone = "bad-phone-abc!" };
+        Assert.False(createValidator.Validate(invalidPhone).IsValid);
+
+        var invalidUpdate = new UpdateMerchantRequest(
+            "Acme Global",
+            ["USD"],
+            Email: "invalid@",
+            MaxPaymentAmountMinorUnits: 0);
+        Assert.False(updateValidator.Validate(invalidUpdate).IsValid);
+    }
+
+    [Fact]
+    public void AdminListMerchantsAndSummaryValidators_ShouldEnforceAllowlistsAndUtcRanges()
+    {
+        var listValidator = new AdminListMerchantsQueryValidator();
+        var summaryValidator = new AdminMerchantPaymentSummaryQueryValidator();
+        var validCursor = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("off|20"));
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(listValidator.Validate(new AdminListMerchantsQuery(
+            25,
+            validCursor,
+            "acme",
+            "Active",
+            now.AddDays(-7),
+            now,
+            "UpdatedAtUtc",
+            "asc")).IsValid);
+
+        Assert.False(listValidator.Validate(new AdminListMerchantsQuery(PageSize: 0)).IsValid);
+        Assert.False(listValidator.Validate(new AdminListMerchantsQuery(Status: "UnknownStatus")).IsValid);
+        Assert.False(listValidator.Validate(new AdminListMerchantsQuery(SortBy: "PasswordHash")).IsValid);
+        Assert.False(listValidator.Validate(new AdminListMerchantsQuery(SortDirection: "sideways")).IsValid);
+        Assert.False(listValidator.Validate(new AdminListMerchantsQuery(Cursor: "not-a-valid-cursor!")).IsValid);
+        Assert.False(listValidator.Validate(new AdminListMerchantsQuery(
+            FromUtc: now,
+            ToUtc: now.AddMinutes(-1))).IsValid);
+
+        Assert.True(summaryValidator.Validate(new AdminMerchantPaymentSummaryQuery(
+            "mrc_123",
+            now.AddDays(-1),
+            now)).IsValid);
+        Assert.False(summaryValidator.Validate(new AdminMerchantPaymentSummaryQuery("")).IsValid);
+        Assert.False(summaryValidator.Validate(new AdminMerchantPaymentSummaryQuery(
+            "mrc_123",
+            now,
+            now.AddDays(-1))).IsValid);
+    }
 }

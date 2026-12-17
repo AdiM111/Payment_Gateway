@@ -41,11 +41,10 @@ public sealed class OutboxProcessor : IOutboxProcessor
         var leaseUntil = now.AddMinutes(2);
         var boundedBatch = Math.Clamp(batchSize, 1, 200);
 
-        await UpdateBacklogMetricsAsync(now, cancellationToken);
-
         var claimedIds = await ClaimBatchIdsAsync(boundedBatch, now, leaseUntil, cancellationToken);
         if (claimedIds.Count == 0)
         {
+            await UpdateBacklogMetricsAsync(now, cancellationToken);
             return 0;
         }
 
@@ -54,76 +53,245 @@ public sealed class OutboxProcessor : IOutboxProcessor
             .OrderBy(m => m.CreatedAtUtc)
             .ToListAsync(cancellationToken);
 
+        var merchantMap = await ResolveMerchantMapAsync(messages, cancellationToken);
+        var merchantIds = merchantMap.Values.Distinct().ToArray();
+
+        var endpointsByMerchant = merchantIds.Length > 0
+            ? (await _dbContext.MerchantWebhookEndpoints
+                .AsNoTracking()
+                .Where(e => merchantIds.Contains(e.MerchantId) && e.Status == WebhookEndpointStatus.Active)
+                .ToListAsync(cancellationToken))
+                .GroupBy(e => e.MerchantId)
+                .ToDictionary(g => g.Key, g => g.ToList())
+            : new Dictionary<Guid, List<MerchantWebhookEndpoint>>();
+
+        var existingDeliveriesLookup = (await _dbContext.WebhookDeliveries
+            .AsNoTracking()
+            .Where(d => claimedIds.Contains(d.OutboxMessageId))
+            .Select(d => new { d.OutboxMessageId, d.MerchantWebhookEndpointId })
+            .ToListAsync(cancellationToken))
+            .ToLookup(x => x.OutboxMessageId, x => x.MerchantWebhookEndpointId);
+
         var maxAttempts = Math.Clamp(_deliveryOptions.CurrentValue.MaxAttempts, 1, 20);
-        var processedCount = 0;
+        var stagedMessages = new List<OutboxMessage>(messages.Count);
+        var fallbackMessages = new List<OutboxMessage>();
 
         foreach (var message in messages)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
             try
             {
-                var merchantId = await ResolveMerchantIdAsync(message, cancellationToken);
-                if (merchantId.HasValue)
+                if (merchantMap.TryGetValue(message.Id, out var merchantId) &&
+                    endpointsByMerchant.TryGetValue(merchantId, out var endpoints))
                 {
-                    var endpoints = await _dbContext.MerchantWebhookEndpoints
-                        .Where(e => e.MerchantId == merchantId.Value && e.Status == WebhookEndpointStatus.Active)
-                        .ToListAsync(cancellationToken);
-
-                    var matchingEndpoints = endpoints
-                        .Where(e => e.MatchesEvent(message.EventType))
-                        .ToList();
-
-                    if (matchingEndpoints.Count > 0)
+                    var existingForMessage = existingDeliveriesLookup[message.Id].ToHashSet();
+                    foreach (var endpoint in endpoints)
                     {
-                        var existingEndpointIds = await _dbContext.WebhookDeliveries
-                            .AsNoTracking()
-                            .Where(d => d.OutboxMessageId == message.Id)
-                            .Select(d => d.MerchantWebhookEndpointId)
-                            .ToListAsync(cancellationToken);
-
-                        foreach (var endpoint in matchingEndpoints)
+                        if (!endpoint.MatchesEvent(message.EventType) ||
+                            existingForMessage.Contains(endpoint.Id))
                         {
-                            if (existingEndpointIds.Contains(endpoint.Id))
-                            {
-                                continue;
-                            }
-
-                            _dbContext.WebhookDeliveries.Add(WebhookDelivery.Create(
-                                message.Id,
-                                endpoint.Id,
-                                message.EventType,
-                                now,
-                                maxAttempts));
+                            continue;
                         }
+
+                        _dbContext.WebhookDeliveries.Add(WebhookDelivery.Create(
+                            message.Id,
+                            endpoint.Id,
+                            message.EventType,
+                            now,
+                            maxAttempts));
                     }
                 }
 
-                message.MarkProcessed(_clock.UtcNow);
-                await _dbContext.SaveChangesAsync(cancellationToken);
-                processedCount++;
-            }
-            catch (DbUpdateException ex) when (IdempotencyService.IsUniqueConstraintViolation(ex))
-            {
-                _dbContext.ChangeTracker.Clear();
-                var reloaded = await _dbContext.OutboxMessages.FirstAsync(m => m.Id == message.Id, cancellationToken);
-                reloaded.MarkProcessed(_clock.UtcNow);
-                await _dbContext.SaveChangesAsync(cancellationToken);
-                processedCount++;
+                message.MarkProcessed(now);
+                stagedMessages.Add(message);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(
                     ex,
-                    "Failed to dispatch outbox message {OutboxMessageId} ({EventType}). Scheduling retry.",
+                    "Failed to prepare outbox message {OutboxMessageId} ({EventType}). Scheduling retry.",
                     message.Id,
                     message.EventType);
 
                 message.MarkFailed(ex.Message, _clock.UtcNow);
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                fallbackMessages.Add(message);
+            }
+        }
+
+        var processedCount = 0;
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            processedCount = stagedMessages.Count;
+        }
+        catch (DbUpdateException)
+        {
+            // Rare duplicate-delivery race across workers: fall back cleanly per message to preserve batch progress.
+            _dbContext.ChangeTracker.Clear();
+            foreach (var msg in messages)
+            {
+                if (cancellationToken.IsCancellationRequested) break;
+                if (await ProcessSingleFallbackAsync(msg.Id, now, maxAttempts, endpointsByMerchant, merchantMap, cancellationToken))
+                {
+                    processedCount++;
+                }
             }
         }
 
         await UpdateBacklogMetricsAsync(_clock.UtcNow, cancellationToken);
         return processedCount;
+    }
+
+    private async Task<bool> ProcessSingleFallbackAsync(
+        Guid messageId,
+        DateTimeOffset now,
+        int maxAttempts,
+        IReadOnlyDictionary<Guid, List<MerchantWebhookEndpoint>> endpointsByMerchant,
+        IReadOnlyDictionary<Guid, Guid> merchantMap,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var message = await _dbContext.OutboxMessages.FirstAsync(m => m.Id == messageId, cancellationToken);
+            if (merchantMap.TryGetValue(message.Id, out var merchantId) &&
+                endpointsByMerchant.TryGetValue(merchantId, out var endpoints))
+            {
+                var existingEndpointIds = await _dbContext.WebhookDeliveries
+                    .AsNoTracking()
+                    .Where(d => d.OutboxMessageId == message.Id)
+                    .Select(d => d.MerchantWebhookEndpointId)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var endpoint in endpoints)
+                {
+                    if (endpoint.MatchesEvent(message.EventType) && !existingEndpointIds.Contains(endpoint.Id))
+                    {
+                        _dbContext.WebhookDeliveries.Add(WebhookDelivery.Create(
+                            message.Id,
+                            endpoint.Id,
+                            message.EventType,
+                            now,
+                            maxAttempts));
+                    }
+                }
+            }
+
+            message.MarkProcessed(_clock.UtcNow);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException ex) when (IdempotencyService.IsUniqueConstraintViolation(ex))
+        {
+            _dbContext.ChangeTracker.Clear();
+            var reloaded = await _dbContext.OutboxMessages.FirstAsync(m => m.Id == messageId, cancellationToken);
+            reloaded.MarkProcessed(_clock.UtcNow);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _dbContext.ChangeTracker.Clear();
+            var failedMsg = await _dbContext.OutboxMessages.FirstAsync(m => m.Id == messageId, cancellationToken);
+            failedMsg.MarkFailed(ex.Message, _clock.UtcNow);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return false;
+        }
+    }
+
+    private async Task<Dictionary<Guid, Guid>> ResolveMerchantMapAsync(
+        IReadOnlyList<OutboxMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<Guid, Guid>(messages.Count);
+
+        var paymentMessages = messages
+            .Where(m => string.Equals(m.AggregateType, "Payment", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (paymentMessages.Length > 0)
+        {
+            var payIds = paymentMessages.Select(m => m.AggregateId).Distinct().ToArray();
+            var payMerchants = await _dbContext.Payments
+                .AsNoTracking()
+                .Where(p => payIds.Contains(p.Id))
+                .Select(p => new { p.Id, p.MerchantId })
+                .ToDictionaryAsync(x => x.Id, x => x.MerchantId, cancellationToken);
+
+            foreach (var msg in paymentMessages)
+            {
+                if (payMerchants.TryGetValue(msg.AggregateId, out var merchantId))
+                {
+                    result[msg.Id] = merchantId;
+                }
+            }
+        }
+
+        var refundMessages = messages
+            .Where(m => string.Equals(m.AggregateType, "Refund", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (refundMessages.Length > 0)
+        {
+            var refIds = refundMessages.Select(m => m.AggregateId).Distinct().ToArray();
+            var refMerchants = await _dbContext.Refunds
+                .AsNoTracking()
+                .Where(r => refIds.Contains(r.Id))
+                .Select(r => new { r.Id, r.MerchantId })
+                .ToDictionaryAsync(x => x.Id, x => x.MerchantId, cancellationToken);
+
+            foreach (var msg in refundMessages)
+            {
+                if (refMerchants.TryGetValue(msg.AggregateId, out var merchantId))
+                {
+                    result[msg.Id] = merchantId;
+                }
+            }
+        }
+
+        var otherMessages = messages.Where(m => !result.ContainsKey(m.Id) &&
+            !string.Equals(m.AggregateType, "Payment", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(m.AggregateType, "Refund", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        if (otherMessages.Length > 0)
+        {
+            var publicIdsByMsg = new Dictionary<Guid, string>();
+            foreach (var msg in otherMessages)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(msg.Payload);
+                    if (doc.RootElement.TryGetProperty("merchantPublicId", out var pubProp) &&
+                        pubProp.GetString() is { Length: > 0 } pubId)
+                    {
+                        publicIdsByMsg[msg.Id] = pubId;
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+            }
+
+            if (publicIdsByMsg.Count > 0)
+            {
+                var distinctPubIds = publicIdsByMsg.Values.Distinct(StringComparer.Ordinal).ToArray();
+                var merchantIds = await _dbContext.Merchants
+                    .AsNoTracking()
+                    .Where(m => distinctPubIds.Contains(m.PublicId))
+                    .ToDictionaryAsync(m => m.PublicId, m => m.Id, cancellationToken);
+
+                foreach (var kvp in publicIdsByMsg)
+                {
+                    if (merchantIds.TryGetValue(kvp.Value, out var mId))
+                    {
+                        result[kvp.Key] = mId;
+                    }
+                }
+            }
+        }
+
+        return result;
     }
 
     private async Task<List<Guid>> ClaimBatchIdsAsync(
@@ -144,62 +312,25 @@ public sealed class OutboxProcessor : IOutboxProcessor
             .ToListAsync(cancellationToken);
     }
 
-    private async Task<Guid?> ResolveMerchantIdAsync(OutboxMessage message, CancellationToken cancellationToken)
-    {
-        if (string.Equals(message.AggregateType, "Payment", StringComparison.OrdinalIgnoreCase))
-        {
-            return await _dbContext.Payments
-                .AsNoTracking()
-                .Where(p => p.Id == message.AggregateId)
-                .Select(p => (Guid?)p.MerchantId)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        if (string.Equals(message.AggregateType, "Refund", StringComparison.OrdinalIgnoreCase))
-        {
-            return await _dbContext.Refunds
-                .AsNoTracking()
-                .Where(r => r.Id == message.AggregateId)
-                .Select(r => (Guid?)r.MerchantId)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(message.Payload);
-            if (doc.RootElement.TryGetProperty("merchantPublicId", out var pubProp) &&
-                pubProp.GetString() is { Length: > 0 } merchantPublicId)
-            {
-                return await _dbContext.Merchants
-                    .AsNoTracking()
-                    .Where(m => m.PublicId == merchantPublicId)
-                    .Select(m => (Guid?)m.Id)
-                    .FirstOrDefaultAsync(cancellationToken);
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore malformed payload metadata fallback.
-        }
-
-        return null;
-    }
-
     private async Task UpdateBacklogMetricsAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var pending = await _dbContext.OutboxMessages
+        var stats = await _dbContext.OutboxMessages
             .AsNoTracking()
             .Where(m => m.Status == OutboxMessageStatus.Pending || m.Status == OutboxMessageStatus.Failed)
-            .Select(m => m.CreatedAtUtc)
-            .ToListAsync(cancellationToken);
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Count = g.Count(),
+                OldestCreatedAt = g.Min(m => (DateTimeOffset?)m.CreatedAtUtc)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (pending.Count == 0)
+        if (stats is null || stats.Count == 0 || !stats.OldestCreatedAt.HasValue)
         {
             _metrics.UpdateOutboxBacklog(0, 0);
             return;
         }
 
-        var oldest = pending.Min();
-        _metrics.UpdateOutboxBacklog(pending.Count, Math.Max(0, (now - oldest).TotalSeconds));
+        _metrics.UpdateOutboxBacklog(stats.Count, Math.Max(0, (now - stats.OldestCreatedAt.Value).TotalSeconds));
     }
 }

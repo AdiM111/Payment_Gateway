@@ -25,9 +25,13 @@ try
     {
         loggerConfiguration
             .ReadFrom.Configuration(builder.Configuration)
-            .ReadFrom.Services(services)
-            .Enrich.FromLogContext()
-            .Destructure.With<SensitiveDataDestructuringPolicy>();
+            .ReadFrom.Services(services);
+        SerilogSetup.ApplyGatewayObservability(
+            loggerConfiguration,
+            builder.Configuration,
+            services,
+            builder.Environment,
+            "PaymentGateway.Worker");
     });
 
     builder.Services.Configure<WorkerOptions>(
@@ -35,13 +39,15 @@ try
 
     builder.Services
         .AddApplication()
-        .AddInfrastructure(builder.Configuration);
+        .AddInfrastructure(builder.Configuration)
+        .AddGatewayOpenTelemetry(builder.Configuration, "PaymentGateway.Worker");
 
     builder.Services.AddScoped<IWorkerHealthReporter, WorkerHealthReporter>();
     builder.Services.AddHostedService<GatewayFoundationWorker>();
     builder.Services.AddHostedService<OutboxWorker>();
     builder.Services.AddHostedService<WebhookDeliveryWorker>();
     builder.Services.AddHostedService<ReconciliationWorker>();
+    builder.Services.AddHostedService<DatabaseBackupWorker>();
 
     var host = builder.Build();
 

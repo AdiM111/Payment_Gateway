@@ -75,19 +75,41 @@ public sealed class ReconciliationProcessor : IReconciliationProcessor
         DateTimeOffset cutoff,
         CancellationToken cancellationToken)
     {
+        var unknownAttemptPaymentIds = await _dbContext.PaymentAttempts
+            .AsNoTracking()
+            .Where(a => a.Status == PaymentAttemptStatus.Unknown)
+            .Select(a => a.PaymentId)
+            .Distinct()
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
         var candidates = await _dbContext.Payments
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.Attempts)
             .Where(p => p.Status == PaymentStatus.Processing &&
                         (p.UpdatedAtUtc == null || p.UpdatedAtUtc <= cutoff ||
-                         p.Attempts.Any(a => a.Status == PaymentAttemptStatus.Unknown)))
+                         unknownAttemptPaymentIds.Contains(p.Id)))
             .OrderBy(p => p.CreatedAtUtc)
             .Take(batchSize)
             .ToListAsync(cancellationToken);
 
+        var candidateMerchantIds = candidates.Select(c => c.MerchantId).Distinct().ToArray();
+        var merchantPublicIds = candidateMerchantIds.Length > 0
+            ? await _dbContext.Merchants
+                .AsNoTracking()
+                .Where(m => candidateMerchantIds.Contains(m.Id))
+                .ToDictionaryAsync(m => m.Id, m => m.PublicId, cancellationToken)
+            : new Dictionary<Guid, string>();
+
         var count = 0;
         foreach (var snapshot in candidates)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
             var lastAttempt = snapshot.Attempts.OrderByDescending(a => a.AttemptNumber).FirstOrDefault();
 
             ProviderOperationResult providerResult;
@@ -168,11 +190,9 @@ public sealed class ReconciliationProcessor : IReconciliationProcessor
                         continue;
                 }
 
-                var merchantPublicId = await _dbContext.Merchants
-                    .AsNoTracking()
-                    .Where(m => m.Id == payment.MerchantId)
-                    .Select(m => m.PublicId)
-                    .FirstAsync(cancellationToken);
+                var merchantPublicId = merchantPublicIds.TryGetValue(payment.MerchantId, out var pubId)
+                    ? pubId
+                    : payment.MerchantId.ToString("N");
 
                 _outboxWriter.Enqueue(OutboxMessage.Create(
                     "Payment",
@@ -208,6 +228,13 @@ public sealed class ReconciliationProcessor : IReconciliationProcessor
                 await _dbContext.SaveChangesAsync(cancellationToken);
                 count++;
             }
+            catch (DbUpdateConcurrencyException)
+            {
+                _dbContext.ChangeTracker.Clear();
+                _logger.LogInformation(
+                    "Skipped payment reconciliation update for {PaymentPublicId} because it was updated concurrently.",
+                    snapshot.PublicId);
+            }
             catch (Exception ex)
             {
                 _dbContext.ChangeTracker.Clear();
@@ -236,6 +263,11 @@ public sealed class ReconciliationProcessor : IReconciliationProcessor
         var count = 0;
         foreach (var snapshot in candidates)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
             ProviderRefundResult providerResult;
             try
             {
@@ -334,6 +366,13 @@ public sealed class ReconciliationProcessor : IReconciliationProcessor
 
                 await _dbContext.SaveChangesAsync(cancellationToken);
                 count++;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _dbContext.ChangeTracker.Clear();
+                _logger.LogInformation(
+                    "Skipped refund reconciliation update for {RefundPublicId} because it was updated concurrently.",
+                    snapshot.PublicId);
             }
             catch (Exception ex)
             {

@@ -63,7 +63,16 @@ export function normalizeApiError(error: AxiosError<ApiProblemDetails>): ApiErro
     fallbackMessage = error.message || 'An unexpected API error occurred.';
   }
 
+  const responseHeaders = error.response?.headers as Record<string, unknown> | undefined;
+  const headerCorrelationId =
+    typeof responseHeaders?.['x-correlation-id'] === 'string'
+      ? responseHeaders['x-correlation-id']
+      : typeof error.config?.headers?.['X-Correlation-Id'] === 'string'
+        ? String(error.config.headers['X-Correlation-Id'])
+        : undefined;
+
+  const correlationId = data?.correlationId || headerCorrelationId;
   const message = validationSummary || data?.detail || data?.title || fallbackMessage;
 
-  return new ApiError(message, status, data?.errorCode, data?.correlationId, data?.errors);
+  return new ApiError(message, status, data?.errorCode, correlationId, data?.errors);
 }

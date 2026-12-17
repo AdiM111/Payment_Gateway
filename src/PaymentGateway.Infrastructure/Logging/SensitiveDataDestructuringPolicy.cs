@@ -67,6 +67,19 @@ public sealed class SensitiveDataDestructuringPolicy : IDestructuringPolicy
         "pan",
         "cardnumber",
         "accountnumber",
+        "encryptionkey",
+        "keyid",
+        "razorpaykeyid",
+        "smtppassword",
+        "dbpassword",
+        "jwt",
+        "jwtsecret",
+        "bearer",
+        "otpauth",
+        "mfasecret",
+        "securitycode",
+        "cardcvv",
+        "pin",
         "privatekey"
     };
 

@@ -35,9 +35,13 @@ public interface IMerchantService
 {
     Task<MerchantDto> CreateAsync(CreateMerchantRequest request, string actor, CancellationToken cancellationToken = default);
 
-    Task<PagedResult<MerchantDto>> ListAsync(PageRequest pageRequest, CancellationToken cancellationToken = default);
+    Task<PagedResult<MerchantDto>> ListAsync(AdminListMerchantsQuery query, CancellationToken cancellationToken = default);
 
     Task<MerchantDto> GetByPublicIdAsync(string merchantPublicId, CancellationToken cancellationToken = default);
+
+    Task<AdminMerchantPaymentSummaryDto> GetPaymentSummaryAsync(
+        AdminMerchantPaymentSummaryQuery query,
+        CancellationToken cancellationToken = default);
 
     Task<MerchantDto> UpdateAsync(string merchantPublicId, UpdateMerchantRequest request, string actor, CancellationToken cancellationToken = default);
 

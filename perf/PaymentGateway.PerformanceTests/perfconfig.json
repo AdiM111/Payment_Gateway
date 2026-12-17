@@ -1,0 +1,32 @@
+{
+  "SqlServerConnectionTemplate": "Server=localhost;Database={0};Integrated Security=True;TrustServerCertificate=True;",
+  "ReportOutputDirectory": "perf/results",
+  "SeedData": {
+    "MerchantCount": 12,
+    "PaymentsPerMerchant": 40,
+    "RefundsPerMerchant": 8,
+    "AuditEntriesPerMerchant": 15
+  },
+  "Levels": {
+    "BaselineVirtualUsers": 2,
+    "BaselineDurationSeconds": 6,
+    "LoadVirtualUsers": 16,
+    "LoadDurationSeconds": 12,
+    "StressStagesVirtualUsers": [10, 30, 60],
+    "StressStageDurationSeconds": 5,
+    "SpikeWarmupVirtualUsers": 5,
+    "SpikePeakVirtualUsers": 60,
+    "SpikeStageDurationSeconds": 4,
+    "EnduranceVirtualUsers": 20,
+    "EnduranceDurationSeconds": 20,
+    "RecoveryLowVirtualUsers": 4,
+    "RecoveryBurstRequests": 40,
+    "RecoverySettleSeconds": 5
+  },
+  "Workers": {
+    "BatchSize": 50,
+    "OutboxJobCount": 150,
+    "WebhookDeliveryJobCount": 100,
+    "ReconciliationJobCount": 80
+  }
+}

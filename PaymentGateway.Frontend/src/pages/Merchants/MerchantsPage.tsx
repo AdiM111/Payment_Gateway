@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowUpDown,
   Building2,
   Eye,
   Pencil,
@@ -14,7 +13,6 @@ import {
   DataTableShell,
   EmptyState,
   ErrorBanner,
-  MissingApiNotice,
   Modal,
   PageHeader,
   StatusBadge,
@@ -24,17 +22,25 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { ApiError, isRequestCanceled } from '../../services/api/apiErrorHandler';
 import { merchantService } from '../../services/merchantService';
-import type { CreateMerchantRequest, MerchantDto } from '../../types/gateway';
+import type {
+  CreateMerchantRequest,
+  MerchantDto,
+  MerchantSortField,
+} from '../../types/gateway';
 import {
   formatMinorUnits,
   formatUtcTimestamp,
   getStatusBadgeVariant,
 } from '../../utils/formatters';
-import {
-  filterAndSortMerchants,
-  type MerchantSortField,
-  type SortDirection,
-} from '../../utils/merchantValidation';
+
+interface MerchantFilterState {
+  search: string;
+  status: string;
+  fromDate: string;
+  toDate: string;
+  sortBy: MerchantSortField;
+  sortDirection: 'asc' | 'desc';
+}
 
 export function MerchantsPage() {
   const { isAdmin } = useAuth();
@@ -47,12 +53,17 @@ export function MerchantsPage() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
-  const [search, setSearch] = useState(searchParams.get('search') ?? '');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const [sortField, setSortField] = useState<MerchantSortField>('createdAtUtc');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+  const initialFilters: MerchantFilterState = {
+    search: searchParams.get('search') ?? '',
+    status: searchParams.get('status') ?? '',
+    fromDate: '',
+    toDate: '',
+    sortBy: 'createdAtUtc',
+    sortDirection: 'desc',
+  };
+
+  const [draftFilters, setDraftFilters] = useState<MerchantFilterState>(initialFilters);
+  const [appliedFilters, setAppliedFilters] = useState<MerchantFilterState>(initialFilters);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,14 +78,45 @@ export function MerchantsPage() {
 
   const currentCursor = cursorHistory[cursorHistory.length - 1] ?? null;
 
+  const commitFilters = useCallback((next: MerchantFilterState) => {
+    if (next.fromDate && next.toDate && next.fromDate > next.toDate) {
+      setError('Registration "From" date cannot be later than "To" date.');
+      return;
+    }
+    setError(null);
+    setCursorHistory([null]);
+    setAppliedFilters(next);
+  }, []);
+
   const loadMerchants = useCallback(
-    async (cursor: string | null, signal?: AbortSignal) => {
+    async (
+      cursor: string | null,
+      filters: MerchantFilterState,
+      signal?: AbortSignal,
+    ) => {
       if (!isAdmin) return;
+      if (filters.fromDate && filters.toDate && filters.fromDate > filters.toDate) {
+        setError('Registration "From" date cannot be later than "To" date.');
+        return;
+      }
+
       setLoading(true);
       setError(null);
 
       try {
-        const res = await merchantService.listMerchants(20, cursor, signal);
+        const res = await merchantService.listMerchants(
+          {
+            pageSize: 20,
+            cursor,
+            search: filters.search.trim() || undefined,
+            status: filters.status || undefined,
+            fromUtc: filters.fromDate ? `${filters.fromDate}T00:00:00.000Z` : undefined,
+            toUtc: filters.toDate ? `${filters.toDate}T23:59:59.999Z` : undefined,
+            sortBy: filters.sortBy,
+            sortDirection: filters.sortDirection,
+          },
+          signal,
+        );
         setMerchants(res.items);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
@@ -91,22 +133,27 @@ export function MerchantsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadMerchants(currentCursor, controller.signal);
+    void loadMerchants(currentCursor, appliedFilters, controller.signal);
     return () => controller.abort();
-  }, [loadMerchants, currentCursor]);
+  }, [loadMerchants, currentCursor, appliedFilters]);
 
-  const filteredAndSorted = useMemo(
-    () =>
-      filterAndSortMerchants(merchants, {
-        search,
-        status: statusFilter,
-        fromDate,
-        toDate,
-        sortField,
-        sortDirection,
-      }),
-    [merchants, search, statusFilter, fromDate, toDate, sortField, sortDirection],
-  );
+  const handleApplyFilters = (e: FormEvent) => {
+    e.preventDefault();
+    commitFilters(draftFilters);
+  };
+
+  const handleResetFilters = () => {
+    const reset: MerchantFilterState = {
+      search: '',
+      status: '',
+      fromDate: '',
+      toDate: '',
+      sortBy: 'createdAtUtc',
+      sortDirection: 'desc',
+    };
+    setDraftFilters(reset);
+    commitFilters(reset);
+  };
 
   const handleQuickCreate = async (payload: CreateMerchantRequest) => {
     setSubmitting(true);
@@ -115,7 +162,7 @@ export function MerchantsPage() {
       await merchantService.createMerchant(payload);
       notify('success', 'Merchant created', `${payload.name} provisioned.`);
       setQuickCreateOpen(false);
-      await loadMerchants(currentCursor);
+      await loadMerchants(currentCursor, appliedFilters);
     } catch (err) {
       const msg =
         err instanceof ApiError
@@ -150,7 +197,7 @@ export function MerchantsPage() {
         );
       }
       setToggleTarget(null);
-      await loadMerchants(currentCursor);
+      await loadMerchants(currentCursor, appliedFilters);
     } catch (err) {
       notify(
         'error',
@@ -162,26 +209,17 @@ export function MerchantsPage() {
     }
   };
 
-  const toggleSort = (field: MerchantSortField) => {
-    if (sortField === field) {
-      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortField(field);
-      setSortDirection('asc');
-    }
-  };
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
       <PageHeader
         title="Merchants"
-        subtitle="Manage merchant tenants, allowed ISO 4217 currencies, payment limits, and activation status."
+        subtitle="Manage merchant tenants, contact profiles, allowed ISO 4217 currencies, payment limits, and status."
         actions={
           <div className="row-actions">
             <button
               type="button"
               className="btn"
-              onClick={() => void loadMerchants(currentCursor)}
+              onClick={() => void loadMerchants(currentCursor, appliedFilters)}
               disabled={loading}
             >
               <RefreshCw size={14} />
@@ -206,37 +244,38 @@ export function MerchantsPage() {
         }
       />
 
-      <MissingApiNotice
-        title="Backend DTO & server-side query scope"
-        description="The backend Merchant entity stores PublicId, Name, Status, AllowedCurrencies, DefaultProvider, MaxPaymentAmountMinorUnits, AllowedReturnDomains, CreatedAtUtc, and UpdatedAtUtc (ContactPerson, Email, Phone, BusinessAddress, BusinessType are not present on MerchantDto). Server-side search/status/date query parameters are not implemented on GET /api/v1/admin/merchants, so filtering and sorting operate on the loaded cursor page."
-        missingEndpoints={[
-          'GET /api/v1/admin/merchants?search=&status=&fromUtc=&toUtc=',
-          'GET /api/v1/admin/merchants/{id}/payments/summary',
-        ]}
-      />
-
       {error && (
-        <ErrorBanner message={error} onRetry={() => void loadMerchants(currentCursor)} />
+        <ErrorBanner
+          message={error}
+          onRetry={() => void loadMerchants(currentCursor, appliedFilters)}
+        />
       )}
 
-      <Card title="Search, Filter & Sort (Loaded Page)">
-        <div className="toolbar">
+      <Card title="Search, Filter & Sort">
+        <form className="toolbar" onSubmit={handleApplyFilters}>
           <input
             type="search"
             className="input-control"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by business name or mrc_... ID"
+            value={draftFilters.search}
+            onChange={(e) =>
+              setDraftFilters((prev) => ({ ...prev, search: e.target.value }))
+            }
+            placeholder="Search name, mrc_ ID, email, contact, or phone"
             aria-label="Filter merchants"
           />
 
           <select
             className="input-control"
             aria-label="Filter by merchant status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            value={draftFilters.status}
+            onChange={(e) => {
+              const next = { ...draftFilters, status: e.target.value };
+              setDraftFilters(next);
+              commitFilters(next);
+            }}
           >
             <option value="">All statuses</option>
+            <option value="Pending">Pending</option>
             <option value="Active">Active</option>
             <option value="Suspended">Suspended</option>
             <option value="Closed">Closed</option>
@@ -246,36 +285,70 @@ export function MerchantsPage() {
             type="date"
             className="input-control"
             aria-label="Registered from date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
+            value={draftFilters.fromDate}
+            onChange={(e) =>
+              setDraftFilters((prev) => ({ ...prev, fromDate: e.target.value }))
+            }
           />
 
           <input
             type="date"
             className="input-control"
             aria-label="Registered to date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
+            value={draftFilters.toDate}
+            onChange={(e) =>
+              setDraftFilters((prev) => ({ ...prev, toDate: e.target.value }))
+            }
           />
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => toggleSort('name')}
+          <select
+            className="input-control"
+            aria-label="Sort merchants by"
+            value={draftFilters.sortBy}
+            onChange={(e) => {
+              const next: MerchantFilterState = {
+                ...draftFilters,
+                sortBy: e.target.value as MerchantSortField,
+              };
+              setDraftFilters(next);
+              commitFilters(next);
+            }}
           >
-            <ArrowUpDown size={13} />
-            Sort Name ({sortField === 'name' ? sortDirection : '—'})
-          </button>
+            <option value="createdAtUtc">Sort: Registration Date</option>
+            <option value="updatedAtUtc">Sort: Updated Date</option>
+            <option value="name">Sort: Name</option>
+            <option value="status">Sort: Status</option>
+          </select>
 
+          <select
+            className="input-control"
+            aria-label="Sort direction"
+            value={draftFilters.sortDirection}
+            onChange={(e) => {
+              const next: MerchantFilterState = {
+                ...draftFilters,
+                sortDirection: e.target.value as 'asc' | 'desc',
+              };
+              setDraftFilters(next);
+              commitFilters(next);
+            }}
+          >
+            <option value="desc">Descending</option>
+            <option value="asc">Ascending</option>
+          </select>
+
+          <button type="submit" className="btn btn-primary" disabled={loading}>
+            Apply
+          </button>
           <button
             type="button"
-            className="btn btn-sm"
-            onClick={() => toggleSort('createdAtUtc')}
+            className="btn"
+            onClick={handleResetFilters}
+            disabled={loading}
           >
-            <ArrowUpDown size={13} />
-            Sort Date ({sortField === 'createdAtUtc' ? sortDirection : '—'})
+            Reset
           </button>
-        </div>
+        </form>
       </Card>
 
       <Card title="Registered Merchants">
@@ -288,7 +361,7 @@ export function MerchantsPage() {
               </div>
             ))}
           </div>
-        ) : filteredAndSorted.length === 0 ? (
+        ) : merchants.length === 0 ? (
           <EmptyState
             icon={<Building2 size={20} />}
             title="No merchants match current criteria"
@@ -299,6 +372,7 @@ export function MerchantsPage() {
           <DataTableShell
             columns={[
               'Merchant ID & Business Name',
+              'Contact',
               'Status',
               'Currencies & Provider',
               'Max Limit',
@@ -306,13 +380,31 @@ export function MerchantsPage() {
               'Actions',
             ]}
           >
-            {filteredAndSorted.map((m) => (
+            {merchants.map((m) => (
               <tr key={m.publicId}>
                 <td>
                   <div style={{ fontWeight: 600 }}>
                     <Link to={`/admin/merchants/${m.publicId}`}>{m.name}</Link>
                   </div>
                   <div className="mono text-muted">{m.publicId}</div>
+                  {m.businessType && (
+                    <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                      {m.businessType}
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <div>{m.contactPerson || '—'}</div>
+                  {m.email && (
+                    <div className="text-muted" style={{ fontSize: '0.8rem' }}>
+                      {m.email}
+                    </div>
+                  )}
+                  {m.phone && (
+                    <div className="mono text-muted" style={{ fontSize: '0.78rem' }}>
+                      {m.phone}
+                    </div>
+                  )}
                 </td>
                 <td>
                   <StatusBadge label={m.status} variant={getStatusBadgeVariant(m.status)} />
@@ -386,8 +478,7 @@ export function MerchantsPage() {
             Previous
           </button>
           <span className="text-muted">
-            Page {cursorHistory.length} · Showing {filteredAndSorted.length} of {merchants.length}{' '}
-            on page
+            Page {cursorHistory.length} · Showing {merchants.length} on page
           </span>
           <button
             type="button"

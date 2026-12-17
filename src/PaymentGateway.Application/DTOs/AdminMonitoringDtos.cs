@@ -161,7 +161,11 @@ public sealed record AdminWorkerHealthDto(
     long PendingWorkload,
     long FailedWorkload,
     long ProcessedCount,
-    DateTimeOffset? OldestPendingAtUtc);
+    DateTimeOffset? OldestPendingAtUtc,
+    long SuccessfulCycles = 0,
+    long FailedCycles = 0,
+    long? LastCycleDurationMs = null,
+    double? AvgCycleDurationMs = null);
 
 public sealed record AdminWorkersHealthResponseDto(
     DateTimeOffset CheckedAtUtc,

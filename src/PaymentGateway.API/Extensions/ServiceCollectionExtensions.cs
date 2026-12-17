@@ -3,16 +3,20 @@ using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using PaymentGateway.API.Configurations;
 using PaymentGateway.API.Filters;
 using PaymentGateway.API.Security;
 using PaymentGateway.Application.Features.Merchants;
 using PaymentGateway.Application.Interfaces;
+using PaymentGateway.Infrastructure.Logging;
 using PaymentGateway.Infrastructure.Persistence.Context;
 using PaymentGateway.Infrastructure.Security;
 
@@ -275,9 +279,47 @@ public static class ServiceCollectionExtensions
         });
 
         services.AddProblemDetails();
+        services.AddRequestTimeouts(options =>
+        {
+            options.DefaultPolicy = new RequestTimeoutPolicy
+            {
+                Timeout = TimeSpan.FromSeconds(30),
+                TimeoutStatusCode = StatusCodes.Status504GatewayTimeout
+            };
+            options.AddPolicy("health", new RequestTimeoutPolicy
+            {
+                Timeout = TimeSpan.FromSeconds(10),
+                TimeoutStatusCode = StatusCodes.Status504GatewayTimeout
+            });
+            options.AddPolicy("payment-mutation", new RequestTimeoutPolicy
+            {
+                Timeout = TimeSpan.FromSeconds(45),
+                TimeoutStatusCode = StatusCodes.Status504GatewayTimeout
+            });
+            options.AddPolicy("webhook-inbound", new RequestTimeoutPolicy
+            {
+                Timeout = TimeSpan.FromSeconds(15),
+                TimeoutStatusCode = StatusCodes.Status504GatewayTimeout
+            });
+        });
         services.AddGatewayRateLimiting(configuration);
         services.AddGatewayApiVersioning();
         services.AddGatewaySwagger();
+        services.AddGatewayOpenTelemetry(
+            configuration,
+            "PaymentGateway.API",
+            tracing => tracing.AddAspNetCoreInstrumentation(options =>
+            {
+                options.RecordException = false;
+                options.Filter = httpContext =>
+                    !httpContext.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase);
+                options.EnrichWithHttpRequest = (activity, httpRequest) =>
+                {
+                    activity.SetTag("url.path", httpRequest.Path.Value);
+                    activity.SetTag("correlation.id", httpRequest.HttpContext.TraceIdentifier);
+                };
+            }),
+            metrics => metrics.AddAspNetCoreInstrumentation());
 
         return services;
     }

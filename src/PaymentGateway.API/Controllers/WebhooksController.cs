@@ -1,6 +1,9 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using PaymentGateway.API.Configurations;
 using PaymentGateway.Application.DTOs;
 using PaymentGateway.Application.Interfaces;
 
@@ -28,6 +31,8 @@ public sealed class WebhooksController : ControllerBase
     /// </summary>
     [HttpPost("{provider}")]
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.WebhookInbound)]
+    [RequestTimeout("webhook-inbound")]
     [RequestSizeLimit(MaxWebhookBodyBytes)]
     [ProducesResponseType(typeof(InboundWebhookAckDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

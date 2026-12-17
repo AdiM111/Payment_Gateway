@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Eye } from 'lucide-react';
 import {
   DataTableShell,
@@ -31,7 +32,7 @@ interface PaymentsTableProps {
   onViewDetails: (paymentId: string) => void;
 }
 
-export function PaymentsTable({ rows, loading, onViewDetails }: PaymentsTableProps) {
+export const PaymentsTable = memo(function PaymentsTable({ rows, loading, onViewDetails }: PaymentsTableProps) {
   if (loading) {
     return (
       <div className="stack-form" aria-busy="true" aria-label="Loading payments">
@@ -108,4 +109,4 @@ export function PaymentsTable({ rows, loading, onViewDetails }: PaymentsTablePro
       ))}
     </DataTableShell>
   );
-}
+});

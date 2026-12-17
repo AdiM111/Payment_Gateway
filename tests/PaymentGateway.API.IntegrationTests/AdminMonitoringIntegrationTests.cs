@@ -282,6 +282,32 @@ public sealed class AdminMonitoringIntegrationTests : IAsyncLifetime
         Assert.Contains("[REDACTED]", recAfter.LastErrorSummary!, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AdminBackups_CapabilitiesAndHistory_ShouldEnforceAuthAndNeverExposeCredentials()
+    {
+        using var anon = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/v1/admin/backups/capabilities")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/v1/admin/backups/history")).StatusCode);
+
+        using var merchant = CreateMerchantClient(_merchantKey);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await merchant.GetAsync("/api/v1/admin/backups/capabilities")).StatusCode);
+
+        using var admin = CreateAdminClient();
+        var capsJson = await admin.GetStringAsync("/api/v1/admin/backups/capabilities");
+        Assert.DoesNotContain("Integrated Security", capsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Password=", capsJson, StringComparison.OrdinalIgnoreCase);
+
+        var caps = System.Text.Json.JsonSerializer.Deserialize<DatabaseCapabilitiesDto>(
+            capsJson,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.NotNull(caps);
+        Assert.True(caps!.SupportsDifferentialBackup);
+        Assert.False(string.IsNullOrWhiteSpace(caps.RecoveryModel));
+
+        var history = await admin.GetFromJsonAsync<PagedResult<DatabaseBackupRecordDto>>("/api/v1/admin/backups/history");
+        Assert.NotNull(history);
+    }
+
     private HttpClient CreateAdminClient()
     {
         var client = _factory.CreateClient();

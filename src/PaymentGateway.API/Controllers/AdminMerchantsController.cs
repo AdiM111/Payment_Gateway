@@ -45,12 +45,29 @@ public sealed class AdminMerchantsController : ControllerBase
 
     [HttpGet("merchants")]
     [ProducesResponseType(typeof(PagedResult<MerchantDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<PagedResult<MerchantDto>>> GetMerchants(
         [FromQuery] int pageSize = 25,
         [FromQuery] string? cursor = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? status = null,
+        [FromQuery] DateTimeOffset? fromUtc = null,
+        [FromQuery] DateTimeOffset? toUtc = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] string? sortDirection = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await _merchantService.ListAsync(new PageRequest(pageSize, cursor), cancellationToken);
+        var result = await _merchantService.ListAsync(
+            new AdminListMerchantsQuery(
+                pageSize,
+                cursor,
+                search,
+                status,
+                fromUtc,
+                toUtc,
+                sortBy,
+                sortDirection),
+            cancellationToken);
         return Ok(result);
     }
 
@@ -63,6 +80,22 @@ public sealed class AdminMerchantsController : ControllerBase
     {
         var merchant = await _merchantService.GetByPublicIdAsync(id, cancellationToken);
         return Ok(merchant);
+    }
+
+    [HttpGet("merchants/{id}/payments/summary")]
+    [ProducesResponseType(typeof(AdminMerchantPaymentSummaryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<AdminMerchantPaymentSummaryDto>> GetMerchantPaymentSummary(
+        string id,
+        [FromQuery] DateTimeOffset? fromUtc = null,
+        [FromQuery] DateTimeOffset? toUtc = null,
+        CancellationToken cancellationToken = default)
+    {
+        var summary = await _merchantService.GetPaymentSummaryAsync(
+            new AdminMerchantPaymentSummaryQuery(id, fromUtc, toUtc),
+            cancellationToken);
+        return Ok(summary);
     }
 
     [HttpPut("merchants/{id}")]

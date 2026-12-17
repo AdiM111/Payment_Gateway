@@ -1,0 +1,218 @@
+name: Docker Build Validation
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      publish_ghcr:
+        description: "Publish tagged container images to GHCR (requires vars.ENABLE_GHCR_PUBLISH=true on main)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-validation-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  docker-validation:
+    name: Docker Build Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Validate Docker Compose configuration schemas
+        env:
+          MSSQL_SA_PASSWORD: "Ci_Placeholder_SqlPassword_2026!"
+          JWT_SIGNING_KEY: "ci-placeholder-jwt-key-minimum-32-bytes-long"
+          MERCHANT_CREDENTIAL_PEPPER: "ci-placeholder-pepper"
+          WEBHOOK_SECRET_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          MFA_ENCRYPTION_KEY: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.staging.yml config -q
+
+      - name: Build API multi-stage image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: src/PaymentGateway.API/Dockerfile
+          push: false
+          load: true
+          tags: paymentgateway-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Worker multi-stage image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: src/PaymentGateway.Worker/Dockerfile
+          push: false
+          load: true
+          tags: paymentgateway-worker:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Frontend multi-stage image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: PaymentGateway.Frontend/Dockerfile
+          push: false
+          load: true
+          tags: paymentgateway-frontend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify non-root users and clean final image contents
+        run: |
+          for img in paymentgateway-api:ci paymentgateway-worker:ci paymentgateway-frontend:ci; do
+            uid=$(docker inspect --format '{{.Config.User}}' "$img")
+            echo "$img User=$uid"
+            if [ -z "$uid" ] || [ "$uid" = "0" ] || [ "$uid" = "root" ]; then
+              echo "Container image $img must run as a non-root user."
+              exit 1
+            fi
+          done
+
+          # Ensure final images do not contain .env files, secrets, or node_modules
+          docker run --rm --entrypoint sh paymentgateway-api:ci -c '! find /app -name ".env*" -o -name "*.secrets.json" | grep -q .'
+          docker run --rm --entrypoint sh paymentgateway-worker:ci -c '! find /app -name ".env*" -o -name "*.secrets.json" | grep -q .'
+          docker run --rm --entrypoint sh paymentgateway-frontend:ci -c '! test -d /usr/share/nginx/html/node_modules'
+
+      - name: Scan API image with Trivy (CRITICAL, HIGH)
+        uses: aquasecurity/trivy-action@6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5 # v0.30.0
+        with:
+          image-ref: paymentgateway-api:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Scan Worker image with Trivy (CRITICAL, HIGH)
+        uses: aquasecurity/trivy-action@6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5 # v0.30.0
+        with:
+          image-ref: paymentgateway-worker:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Scan Frontend image with Trivy (CRITICAL, HIGH)
+        uses: aquasecurity/trivy-action@6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5 # v0.30.0
+        with:
+          image-ref: paymentgateway-frontend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Write Docker validation summary
+        if: always()
+        run: |
+          {
+            echo "## Docker Validation & Container Security Summary"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Branch: \`${{ github.ref_name }}\`"
+            echo "- Status: \`${{ job.status }}\`"
+            echo "- Verified: Compose schema, multi-stage builds (API, Worker, Frontend), non-root runtime users, no leaked \`.env\`/\`node_modules\`, Trivy \`CRITICAL,HIGH\` scan."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-ghcr:
+    name: Optional GHCR Image Publish
+    runs-on: ubuntu-latest
+    needs: [ docker-validation ]
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      vars.ENABLE_GHCR_PUBLISH == 'true' &&
+      (github.event_name == 'push' || inputs.publish_ghcr == true)
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract immutable SHA tags for API
+        id: meta_api
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/paymentgateway-api
+          tags: |
+            type=sha,format=short
+            type=sha,format=long
+
+      - name: Push API image to GHCR
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: src/PaymentGateway.API/Dockerfile
+          push: true
+          tags: ${{ steps.meta_api.outputs.tags }}
+          labels: ${{ steps.meta_api.outputs.labels }}
+          cache-from: type=gha
+
+      - name: Extract immutable SHA tags for Worker
+        id: meta_worker
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/paymentgateway-worker
+          tags: |
+            type=sha,format=short
+            type=sha,format=long
+
+      - name: Push Worker image to GHCR
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: src/PaymentGateway.Worker/Dockerfile
+          push: true
+          tags: ${{ steps.meta_worker.outputs.tags }}
+          labels: ${{ steps.meta_worker.outputs.labels }}
+          cache-from: type=gha
+
+      - name: Extract immutable SHA tags for Frontend
+        id: meta_frontend
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/paymentgateway-frontend
+          tags: |
+            type=sha,format=short
+            type=sha,format=long
+
+      - name: Push Frontend image to GHCR
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: PaymentGateway.Frontend/Dockerfile
+          push: true
+          tags: ${{ steps.meta_frontend.outputs.tags }}
+          labels: ${{ steps.meta_frontend.outputs.labels }}
+          cache-from: type=gha

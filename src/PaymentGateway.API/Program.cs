@@ -31,9 +31,13 @@ try
     {
         loggerConfiguration
             .ReadFrom.Configuration(context.Configuration)
-            .ReadFrom.Services(services)
-            .Enrich.FromLogContext()
-            .Destructure.With<SensitiveDataDestructuringPolicy>();
+            .ReadFrom.Services(services);
+        SerilogSetup.ApplyGatewayObservability(
+            loggerConfiguration,
+            context.Configuration,
+            services,
+            context.HostingEnvironment,
+            "PaymentGateway.API");
     }, preserveStaticLogger: true);
 
     builder.Services

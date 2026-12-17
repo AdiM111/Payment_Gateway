@@ -351,7 +351,7 @@ public sealed class AuthController : ControllerBase
     {
         var cookieConfig = _cookieOptions.CurrentValue;
         var secure = cookieConfig.ForceSecureCookies ||
-                     (!_environment.IsDevelopment() && !_environment.IsEnvironment("Testing")) ||
+                     _environment.IsProduction() ||
                      Request.IsHttps;
 
         Response.Cookies.Append(cookieConfig.RefreshCookieName, session.RefreshToken, new CookieOptions
@@ -378,7 +378,7 @@ public sealed class AuthController : ControllerBase
     private void ClearSessionCookies(CookieAuthOptions cookieConfig)
     {
         var secure = cookieConfig.ForceSecureCookies ||
-                     (!_environment.IsDevelopment() && !_environment.IsEnvironment("Testing")) ||
+                     _environment.IsProduction() ||
                      Request.IsHttps;
 
         Response.Cookies.Delete(cookieConfig.RefreshCookieName, new CookieOptions

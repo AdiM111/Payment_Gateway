@@ -30,6 +30,8 @@ export const API_ENDPOINTS = {
   adminUsers: '/api/v1/admin/users',
   adminUserResetMfa: (userId: string) => `/api/v1/admin/users/${userId}/mfa/reset`,
   adminMerchants: '/api/v1/admin/merchants',
+  adminDashboardSummary: '/api/v1/admin/dashboard/summary',
+  adminDashboardAnalytics: '/api/v1/admin/dashboard/analytics',
   adminPayments: '/api/v1/admin/payments',
   adminTransactions: '/api/v1/admin/transactions',
   adminRefunds: '/api/v1/admin/refunds',

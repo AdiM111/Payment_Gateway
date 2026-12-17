@@ -1,4 +1,9 @@
 import type {
+  AdminDashboardAnalyticsDto,
+  AdminDashboardSummaryDto,
+  AdminPaymentSummaryDto,
+  AdminRefundSummaryDto,
+  AdminWebhookDeliverySummaryDto,
   MerchantDto,
   PaymentDto,
   WebhookDeliveryDto,
@@ -34,6 +39,8 @@ export interface DashboardSummaryMetrics {
   pendingPayments: number;
   cancelledPayments: number;
   refundedPaymentsCount: number;
+  totalRefunds: number;
+  succeededRefunds: number;
   successRatePercent: number | null;
   volumeByCurrency: CurrencyVolumeTotal[];
 }
@@ -231,6 +238,8 @@ export function computeDashboardSummary(
     pendingPayments,
     cancelledPayments,
     refundedPaymentsCount,
+    totalRefunds: refundedPaymentsCount,
+    succeededRefunds: refundedPaymentsCount,
     successRatePercent,
     volumeByCurrency,
   };
@@ -388,6 +397,167 @@ export function buildRecentActivities(
         title: 'Webhook delivery failed',
         detail: `${d.eventType} (${d.deliveryId}) · HTTP ${d.lastResponseStatusCode ?? 'ERR'}`,
         timestampUtc: d.createdAtUtc,
+        badgeVariant: 'danger',
+      });
+    }
+  }
+
+  return events
+    .sort((a, b) => new Date(b.timestampUtc).getTime() - new Date(a.timestampUtc).getTime())
+    .slice(0, limit);
+}
+
+export function mapAdminSummaryToMetrics(
+  summary: AdminDashboardSummaryDto,
+): DashboardSummaryMetrics {
+  const volumeByCurrency: CurrencyVolumeTotal[] = (summary.volumeByCurrency ?? []).map((v) => ({
+    currency: v.currency.toUpperCase(),
+    capturedMinorUnits: v.capturedMinorUnits ?? 0,
+    refundedMinorUnits: v.refundedMinorUnits ?? 0,
+    formattedCaptured: formatMinorUnits(v.capturedMinorUnits ?? 0, v.currency),
+    formattedRefunded: formatMinorUnits(v.refundedMinorUnits ?? 0, v.currency),
+  }));
+
+  return {
+    totalMerchants: summary.totalMerchants ?? 0,
+    merchantsHasMore: false,
+    activeMerchants: summary.activeMerchants ?? 0,
+    totalPayments: summary.totalPayments ?? 0,
+    paymentsHasMore: false,
+    successfulPayments: summary.successfulPayments ?? 0,
+    failedPayments: summary.failedPayments ?? 0,
+    pendingPayments: summary.pendingPayments ?? 0,
+    cancelledPayments: summary.cancelledPayments ?? 0,
+    refundedPaymentsCount: summary.succeededRefunds ?? 0,
+    totalRefunds: summary.totalRefunds ?? 0,
+    succeededRefunds: summary.succeededRefunds ?? 0,
+    successRatePercent: summary.paymentSuccessRate ?? null,
+    volumeByCurrency,
+  };
+}
+
+export function mapAdminAnalyticsToSeries(
+  analytics: AdminDashboardAnalyticsDto,
+  selectedCurrency: string,
+): {
+  dailySeries: DailyAnalyticsPoint[];
+  statusDistribution: StatusDistributionPoint[];
+} {
+  const targetCurrency = (selectedCurrency || analytics.selectedCurrency || '').toUpperCase();
+  const exponent = targetCurrency ? getCurrencyExponent(targetCurrency) : 2;
+  const divisor = Math.pow(10, exponent);
+
+  const currencyByDate = new Map<
+    string,
+    { capturedMinorUnits: number; refundedMinorUnits: number }
+  >();
+
+  for (const row of analytics.dailyCurrencySeries ?? []) {
+    if (targetCurrency && row.currency.toUpperCase() === targetCurrency) {
+      currencyByDate.set(row.date, {
+        capturedMinorUnits: row.capturedMinorUnits,
+        refundedMinorUnits: row.refundedMinorUnits,
+      });
+    }
+  }
+
+  const dailySeries: DailyAnalyticsPoint[] = (analytics.dailySeries ?? []).map((point) => {
+    const currencyPoint = currencyByDate.get(point.date);
+    const volumeMinor = targetCurrency
+      ? (currencyPoint?.capturedMinorUnits ?? 0)
+      : point.capturedMinorUnits;
+    const refundMinor = targetCurrency
+      ? (currencyPoint?.refundedMinorUnits ?? 0)
+      : point.refundedMinorUnits;
+
+    return {
+      date: point.date,
+      volumeMajor: Number((volumeMinor / divisor).toFixed(exponent)),
+      refundMajor: Number((refundMinor / divisor).toFixed(exponent)),
+      successful: point.successfulPayments,
+      failed: point.failedPayments,
+      pending: point.pendingPayments,
+      attemptsSucceeded: point.attemptSucceededCount,
+      attemptsFailed: point.attemptFailedCount,
+      refundedPayments: point.refundCount,
+    };
+  });
+
+  const statusDistribution: StatusDistributionPoint[] = (analytics.statusDistribution ?? []).map(
+    (entry) => ({
+      status: entry.status,
+      count: entry.count,
+      color: PAYMENT_STATUS_COLORS[entry.status] ?? '#475569',
+    }),
+  );
+
+  return { dailySeries, statusDistribution };
+}
+
+export function buildAdminRecentActivities(
+  merchants: MerchantDto[],
+  payments: AdminPaymentSummaryDto[],
+  refunds: AdminRefundSummaryDto[],
+  deliveries: AdminWebhookDeliverySummaryDto[],
+  limit = 10,
+): ActivityFeedItem[] {
+  const events: ActivityFeedItem[] = [];
+
+  for (const m of merchants) {
+    events.push({
+      id: `mrc_${m.publicId}`,
+      kind: 'merchant_created',
+      title: 'New merchant created',
+      detail: `${m.name} (${m.publicId}) · Status: ${m.status}`,
+      timestampUtc: m.createdAtUtc,
+      badgeVariant: m.status === 'Active' ? 'success' : 'neutral',
+    });
+  }
+
+  for (const p of payments) {
+    if (p.status === 'Captured' || p.status === 'Authorized') {
+      events.push({
+        id: `pay_ok_${p.publicId}`,
+        kind: 'payment_completed',
+        title: p.status === 'Captured' ? 'Payment completed (Captured)' : 'Payment authorized',
+        detail: `${p.merchantName} · ${p.publicId} · ${formatMinorUnits(p.amount, p.currency)}`,
+        timestampUtc: p.updatedAtUtc ?? p.createdAtUtc,
+        badgeVariant: 'success',
+      });
+    } else if (p.status === 'Failed') {
+      events.push({
+        id: `pay_fail_${p.publicId}`,
+        kind: 'payment_failed',
+        title: 'Payment failed',
+        detail: `${p.merchantName} · ${p.publicId} · ${formatMinorUnits(p.amount, p.currency)}`,
+        timestampUtc: p.updatedAtUtc ?? p.createdAtUtc,
+        badgeVariant: 'danger',
+      });
+    }
+  }
+
+  for (const r of refunds) {
+    if (r.status === 'Succeeded' || r.status === 'Failed' || r.status === 'Processing') {
+      events.push({
+        id: `ref_${r.publicId}`,
+        kind: 'refund_processed',
+        title: r.status === 'Succeeded' ? 'Refund processed' : `Refund ${r.status.toLowerCase()}`,
+        detail: `${r.merchantName} · ${r.paymentPublicId} · ${formatMinorUnits(r.amount, r.currency)}`,
+        timestampUtc: r.completedAtUtc ?? r.updatedAtUtc ?? r.createdAtUtc,
+        badgeVariant: r.status === 'Failed' ? 'danger' : 'warning',
+      });
+    }
+  }
+
+  for (const d of deliveries) {
+    const normalized = d.status.toLowerCase();
+    if (['failed', 'retrying', 'deadlettered'].includes(normalized) || d.sanitizedError) {
+      events.push({
+        id: `wh_${d.deliveryId}`,
+        kind: 'webhook_failed',
+        title: 'Webhook delivery failed',
+        detail: `${d.merchantName} · ${d.eventType} (${d.deliveryId}) · HTTP ${d.lastResponseStatusCode ?? 'ERR'}`,
+        timestampUtc: d.lastAttemptAtUtc ?? d.createdAtUtc,
         badgeVariant: 'danger',
       });
     }

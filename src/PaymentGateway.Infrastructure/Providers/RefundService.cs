@@ -300,42 +300,68 @@ public sealed class RefundService : IRefundService
                 IsSimulatedProviderName(paymentSnapshot.Provider));
         }
 
+        // Persist the provider outcome cleanly: UPDLOCK + concurrency retry prevents dropped concurrent partial refunds on the same payment.
         var completedAt = _clock.UtcNow;
-        var trackedPayment = await _dbContext.Payments
-            .Include(p => p.Attempts)
-            .FirstAsync(p => p.Id == paymentSnapshot.Id, cancellationToken);
+        var completionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        var (finalHttpStatus, finalDto) = await completionStrategy.ExecuteAsync(async () =>
+        {
+            const int maxConcurrencyRetries = 8;
+            for (var attemptIndex = 0; ; attemptIndex++)
+            {
+                _dbContext.ChangeTracker.Clear();
+                await using var tx = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var trackedRefund = await _dbContext.Refunds
-            .FirstAsync(r => r.Id == reservedRefundId, cancellationToken);
+                try
+                {
+                    await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT 1 FROM Payments WITH (UPDLOCK, ROWLOCK) WHERE Id = {paymentSnapshot.Id}",
+                        cancellationToken);
 
-        var trackedAttempt = trackedPayment.Attempts.First(a => a.Id == reservedAttemptId);
+                    var trackedPayment = await _dbContext.Payments
+                        .Include(p => p.Attempts)
+                        .FirstAsync(p => p.Id == paymentSnapshot.Id, cancellationToken);
 
-        var httpStatus = ApplyRefundOutcome(
-            trackedPayment,
-            trackedRefund,
-            trackedAttempt,
-            providerResult,
-            completedAt);
+                    var trackedRefund = await _dbContext.Refunds
+                        .FirstAsync(r => r.Id == reservedRefundId, cancellationToken);
 
-        EnqueueOutboxAndAudit(
-            trackedPayment,
-            trackedRefund,
-            merchantPublicId,
-            auditActor,
-            providerResult,
-            completedAt);
+                    var trackedAttempt = trackedPayment.Attempts.First(a => a.Id == reservedAttemptId);
 
-        var dto = ToDto(trackedRefund, trackedPayment.PublicId, providerResult.IsSimulated);
-        await _idempotencyService.StageCompletionAsync(
-            claim.RecordId,
-            httpStatus,
-            trackedRefund.PublicId,
-            JsonSerializer.Serialize(dto, JsonOptions),
-            cancellationToken);
+                    var httpStatus = ApplyRefundOutcome(
+                        trackedPayment,
+                        trackedRefund,
+                        trackedAttempt,
+                        providerResult,
+                        completedAt);
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+                    EnqueueOutboxAndAudit(
+                        trackedPayment,
+                        trackedRefund,
+                        merchantPublicId,
+                        auditActor,
+                        providerResult,
+                        completedAt);
 
-        return new RefundOperationResult(httpStatus, dto, IsIdempotentReplay: false);
+                    var dto = ToDto(trackedRefund, trackedPayment.PublicId, providerResult.IsSimulated);
+                    await _idempotencyService.StageCompletionAsync(
+                        claim.RecordId,
+                        httpStatus,
+                        trackedRefund.PublicId,
+                        JsonSerializer.Serialize(dto, JsonOptions),
+                        cancellationToken);
+
+                    await _dbContext.SaveChangesAsync(cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
+                    return (httpStatus, dto);
+                }
+                catch (DbUpdateConcurrencyException) when (attemptIndex < maxConcurrencyRetries - 1)
+                {
+                    await tx.RollbackAsync(cancellationToken);
+                    _dbContext.ChangeTracker.Clear();
+                }
+            }
+        });
+
+        return new RefundOperationResult(finalHttpStatus, finalDto, IsIdempotentReplay: false);
     }
 
     public async Task<RefundDto> GetRefundAsync(

@@ -210,4 +210,31 @@ describe('Centralized API configuration, interceptors & error handling', () => {
     ).rejects.toMatchObject({ status: 503 });
     expect(postCalls).toBe(1);
   });
+
+  it('does not issue phantom GET retry when request AbortSignal aborts during transient backoff', async () => {
+    const controller = new AbortController();
+    let attempts = 0;
+
+    const adapter: AxiosAdapter = async (config) => {
+      attempts++;
+      setTimeout(() => controller.abort(), 10);
+      return Promise.reject({
+        isAxiosError: true,
+        config,
+        response: {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: {},
+          config,
+          data: { title: 'Transient', status: 503 },
+        },
+      });
+    };
+
+    await expect(
+      axiosInstance.get('/api/v1/system/info', { adapter, signal: controller.signal }),
+    ).rejects.toBeDefined();
+
+    expect(attempts).toBe(1);
+  });
 });

@@ -1,5 +1,7 @@
 import { apiClient } from './apiClient';
 import type {
+  AdminListMerchantsParams,
+  AdminMerchantPaymentSummaryDto,
   ApiCredentialDto,
   AuthenticatedMerchantProfileDto,
   CreateApiCredentialRequest,
@@ -13,14 +15,55 @@ import type {
 
 export const merchantService = {
   async listMerchants(
-    pageSize = 25,
-    cursor?: string | null,
-    signal?: AbortSignal,
+    paramsOrPageSize: AdminListMerchantsParams | number = 25,
+    cursorOrSignal?: string | null | AbortSignal,
+    maybeSignal?: AbortSignal,
   ): Promise<PagedResult<MerchantDto>> {
+    const isQueryObject =
+      typeof paramsOrPageSize === 'object' && paramsOrPageSize !== null;
+
+    const queryParams: AdminListMerchantsParams = isQueryObject
+      ? paramsOrPageSize
+      : {
+          pageSize: paramsOrPageSize,
+          cursor: typeof cursorOrSignal === 'string' ? cursorOrSignal : undefined,
+        };
+
+    const signal = isQueryObject
+      ? (cursorOrSignal instanceof AbortSignal ? cursorOrSignal : maybeSignal)
+      : maybeSignal;
+
     const { data } = await apiClient.get<PagedResult<MerchantDto>>('/api/v1/admin/merchants', {
-      params: { pageSize, cursor: cursor || undefined },
+      params: {
+        pageSize: queryParams.pageSize ?? 25,
+        cursor: queryParams.cursor || undefined,
+        search: queryParams.search?.trim() || undefined,
+        status: queryParams.status?.trim() || undefined,
+        fromUtc: queryParams.fromUtc || undefined,
+        toUtc: queryParams.toUtc || undefined,
+        sortBy: queryParams.sortBy || undefined,
+        sortDirection: queryParams.sortDirection || undefined,
+      },
       signal,
     });
+    return data;
+  },
+
+  async getMerchantPaymentSummary(
+    publicId: string,
+    params?: { fromUtc?: string; toUtc?: string },
+    signal?: AbortSignal,
+  ): Promise<AdminMerchantPaymentSummaryDto> {
+    const { data } = await apiClient.get<AdminMerchantPaymentSummaryDto>(
+      `/api/v1/admin/merchants/${publicId}/payments/summary`,
+      {
+        params: {
+          fromUtc: params?.fromUtc || undefined,
+          toUtc: params?.toUtc || undefined,
+        },
+        signal,
+      },
+    );
     return data;
   },
 

@@ -32,6 +32,9 @@ public sealed class PaymentAttemptConfiguration : IEntityTypeConfiguration<Payme
             .IsUnique()
             .HasDatabaseName("UX_PaymentAttempts_PaymentId_AttemptNumber");
 
+        builder.HasIndex(a => new { a.PaymentId, a.Status })
+            .HasDatabaseName("IX_PaymentAttempts_PaymentId_Status");
+
         builder.Property(a => a.Operation)
             .HasConversion<string>()
             .HasMaxLength(32)
@@ -58,6 +61,9 @@ public sealed class PaymentAttemptConfiguration : IEntityTypeConfiguration<Payme
 
         builder.HasIndex(a => new { a.Provider, a.ProviderReference })
             .HasDatabaseName("IX_PaymentAttempts_Provider_ProviderReference");
+
+        builder.HasIndex(a => new { a.StartedAtUtc, a.Status })
+            .HasDatabaseName("IX_PaymentAttempts_StartedAtUtc_Status");
 
         builder.Ignore(a => a.DomainEvents);
     }

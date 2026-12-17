@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { errorMonitor, sanitizeClientMessage } from '../../utils/errorMonitor';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -8,23 +9,32 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  correlationId?: string;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   public state: ErrorBoundaryState = {
     hasError: false,
     message: '',
+    correlationId: undefined,
   };
 
   public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const maybeCorr = (error as unknown as { correlationId?: unknown }).correlationId;
+    const correlationId = typeof maybeCorr === 'string' ? maybeCorr : undefined;
+
     return {
       hasError: true,
-      message: error.message || 'An unexpected rendering error occurred.',
+      message: sanitizeClientMessage(error.message || 'An unexpected rendering error occurred.'),
+      correlationId,
     };
   }
 
-  public componentDidCatch(_error: Error, _errorInfo: ErrorInfo): void {
-    // Deliberately suppress raw stack or state serialization to browser console.
+  public componentDidCatch(error: Error, _errorInfo: ErrorInfo): void {
+    // Capture strictly sanitized message without stack traces or internal state serialization.
+    const maybeCorr = (error as unknown as { correlationId?: unknown }).correlationId;
+    const correlationId = typeof maybeCorr === 'string' ? maybeCorr : undefined;
+    errorMonitor.recordClientError('ui_boundary', error.message, correlationId);
   }
 
   public render() {
@@ -36,13 +46,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <AlertTriangle size={20} />
               <h1 style={{ margin: 0, fontSize: '1.15rem' }}>Application View Error</h1>
             </div>
-            <p style={{ margin: '0 0 14px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+            <p style={{ margin: '0 0 10px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
               {this.state.message}
             </p>
+            {this.state.correlationId && (
+              <p className="mono" style={{ margin: '0 0 14px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Support Correlation ID: {this.state.correlationId}
+              </p>
+            )}
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => this.setState({ hasError: false, message: '' })}
+              onClick={() => this.setState({ hasError: false, message: '', correlationId: undefined })}
             >
               <RefreshCw size={14} />
               <span>Recover View</span>

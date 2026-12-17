@@ -2,6 +2,7 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import type { ApiProblemDetails } from '../../types/gateway';
 import { API_CONFIG, API_ENDPOINTS } from './apiConfig';
 import { isRequestCanceled, normalizeApiError } from './apiErrorHandler';
+import { errorMonitor } from '../../utils/errorMonitor';
 
 export interface AuthCredentialSource {
   getAdminJwt?: () => string | null;
@@ -115,6 +116,9 @@ axiosInstance.interceptors.response.use(
     if (isSafeTransientGetRetryEligible(originalConfig, error) && originalConfig) {
       originalConfig._retriedTransientGet = true;
       await new Promise((resolve) => setTimeout(resolve, 150));
+      if (originalConfig.signal?.aborted) {
+        return Promise.reject(error);
+      }
       return axiosInstance.request(originalConfig);
     }
 
@@ -135,7 +139,7 @@ axiosInstance.interceptors.response.use(
     if (canAttemptRefresh && originalConfig && authSource.refreshAdminJwt) {
       originalConfig._retriedAfterRefresh = true;
       const newJwt = await authSource.refreshAdminJwt();
-      if (newJwt) {
+      if (newJwt && !originalConfig.signal?.aborted) {
         originalConfig.headers.set(API_CONFIG.authorizationHeader, `Bearer ${newJwt}`);
         return axiosInstance.request(originalConfig);
       }
@@ -151,6 +155,13 @@ axiosInstance.interceptors.response.use(
     } else if (normalized.isForbidden) {
       authSource.onForbidden?.(normalized.status, requestUrl, normalized.message);
     }
+
+    errorMonitor.recordApiError({
+      message: normalized.message,
+      status: normalized.status,
+      correlationId: normalized.correlationId,
+      url: requestUrl,
+    });
 
     return Promise.reject(normalized);
   },

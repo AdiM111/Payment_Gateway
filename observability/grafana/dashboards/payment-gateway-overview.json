@@ -1,0 +1,61 @@
+{
+  "id": null,
+  "title": "PaymentGateway Local Observability Overview",
+  "tags": ["payment-gateway", "opentelemetry", "local"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total HTTP Requests",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(payment_gateway_http_requests_total)", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "HTTP Server Errors (5xx)",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "sum(payment_gateway_http_errors_total)", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Slow HTTP Requests",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "sum(payment_gateway_http_slow_requests_total)", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Outbox Backlog",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "max(payment_gateway_outbox_backlog)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Webhook Delivery Outcomes",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "targets": [
+        { "expr": "rate(payment_gateway_webhooks_outbound_delivered_total[5m])", "legendFormat": "Delivered", "refId": "A" },
+        { "expr": "rate(payment_gateway_webhooks_outbound_failed_total[5m])", "legendFormat": "Failed", "refId": "B" },
+        { "expr": "rate(payment_gateway_webhooks_outbound_retries_total[5m])", "legendFormat": "Retries", "refId": "C" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Inbound Provider Webhooks",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "targets": [
+        { "expr": "rate(payment_gateway_webhooks_inbound_received_total[5m])", "legendFormat": "Received", "refId": "A" },
+        { "expr": "rate(payment_gateway_webhooks_inbound_invalid_signature_total[5m])", "legendFormat": "Invalid Sig", "refId": "B" },
+        { "expr": "rate(payment_gateway_webhooks_inbound_failures_total[5m])", "legendFormat": "Failures", "refId": "C" }
+      ]
+    }
+  ]
+}

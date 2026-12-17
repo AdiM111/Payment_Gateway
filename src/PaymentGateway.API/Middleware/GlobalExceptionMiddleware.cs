@@ -1,9 +1,11 @@
+using System.Data.Common;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PaymentGateway.Application.Exceptions;
 using PaymentGateway.Application.Interfaces;
 using PaymentGateway.Domain.Exceptions;
+using PaymentGateway.Infrastructure.Logging;
 
 namespace PaymentGateway.API.Middleware;
 
@@ -106,6 +108,25 @@ public sealed class GlobalExceptionMiddleware
                 "The resource was modified concurrently. Retrieve the latest state and retry.",
                 context,
                 correlationId),
+            DbUpdateException dbEx => CreateDatabaseProblem(dbEx, context, correlationId),
+            DbException dbEx => CreateDatabaseProblem(dbEx, context, correlationId),
+            BadHttpRequestException badReq => CreateClientProblem(
+                badReq.StatusCode,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+                "Malformed HTTP request.",
+                "malformed_request",
+                badReq.StatusCode == StatusCodes.Status413PayloadTooLarge
+                    ? "Request payload exceeds the configured maximum size limit."
+                    : "The HTTP request payload could not be parsed.",
+                context,
+                correlationId),
+            TimeoutException => CreateServerProblem(
+                exception,
+                context,
+                correlationId,
+                StatusCodes.Status504GatewayTimeout,
+                "gateway_timeout",
+                "The downstream operation timed out before completing."),
             DomainException domainException => CreateDomainProblem(domainException, context, correlationId),
             _ => CreateServerProblem(exception, context, correlationId)
         };
@@ -200,10 +221,40 @@ public sealed class GlobalExceptionMiddleware
         return problem;
     }
 
-    private ProblemDetails CreateServerProblem(
+    private ProblemDetails CreateDatabaseProblem(
         Exception exception,
         HttpContext context,
         string correlationId)
+    {
+        _logger.LogError(
+            "Database operation failed on {Method} {Path} ({ExceptionType}): {SafeMessage}. CorrelationId={CorrelationId}",
+            context.Request.Method,
+            context.Request.Path,
+            exception.GetType().Name,
+            DiagnosticSanitizer.SanitizeException(exception, 300),
+            correlationId);
+
+        var problem = new ProblemDetails
+        {
+            Type = "https://tools.ietf.org/html/rfc9110#section-15.6.4",
+            Title = "Database operation unavailable.",
+            Detail = "A persistence error occurred while processing the request. Provide the correlationId if assistance is needed.",
+            Status = StatusCodes.Status503ServiceUnavailable,
+            Instance = context.Request.Path
+        };
+
+        problem.Extensions["errorCode"] = "database_unavailable";
+        problem.Extensions["correlationId"] = correlationId;
+        return problem;
+    }
+
+    private ProblemDetails CreateServerProblem(
+        Exception exception,
+        HttpContext context,
+        string correlationId,
+        int statusCode = StatusCodes.Status500InternalServerError,
+        string errorCode = "internal_server_error",
+        string? safeDetailOverride = null)
     {
         _logger.LogError(
             exception,
@@ -212,17 +263,22 @@ public sealed class GlobalExceptionMiddleware
             context.Request.Path,
             correlationId);
 
+        var devMessage = DiagnosticSanitizer.SanitizeText(
+            SensitiveDataDestructuringPolicy.RedactConnectionStringSecrets(exception.Message),
+            300);
+
         var problem = new ProblemDetails
         {
             Type = "https://tools.ietf.org/html/rfc9110#section-15.6.1",
-            Title = "An unexpected error occurred.",
-            Detail = _environment.IsDevelopment()
-                ? exception.Message
-                : "An internal server error occurred. Provide the correlationId when contacting support.",
-            Status = StatusCodes.Status500InternalServerError,
+            Title = safeDetailOverride is null ? "An unexpected error occurred." : "Request could not be completed.",
+            Detail = safeDetailOverride ?? (_environment.IsDevelopment() && !string.IsNullOrWhiteSpace(devMessage)
+                ? devMessage
+                : "An internal server error occurred. Provide the correlationId when contacting support."),
+            Status = statusCode,
             Instance = context.Request.Path
         };
 
+        problem.Extensions["errorCode"] = errorCode;
         problem.Extensions["correlationId"] = correlationId;
         return problem;
     }

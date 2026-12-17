@@ -43,6 +43,31 @@ public sealed class MerchantConfiguration : IEntityTypeConfiguration<Merchant>
 
         builder.Property(m => m.MaxPaymentAmountMinorUnits);
 
+        builder.Property(m => m.ContactPerson)
+            .HasMaxLength(150);
+
+        builder.Property(m => m.Email)
+            .HasMaxLength(254);
+        builder.HasIndex(m => m.Email)
+            .HasDatabaseName("IX_Merchants_Email");
+
+        builder.Property(m => m.Phone)
+            .HasMaxLength(32);
+        builder.HasIndex(m => m.Phone)
+            .HasDatabaseName("IX_Merchants_Phone");
+
+        builder.Property(m => m.BusinessAddress)
+            .HasMaxLength(500);
+
+        builder.Property(m => m.BusinessType)
+            .HasMaxLength(100);
+
+        builder.HasIndex(m => m.CreatedAtUtc)
+            .HasDatabaseName("IX_Merchants_CreatedAtUtc");
+
+        builder.HasIndex(m => new { m.Status, m.CreatedAtUtc })
+            .HasDatabaseName("IX_Merchants_Status_CreatedAtUtc");
+
         var returnDomainsComparer = new ValueComparer<IReadOnlyCollection<string>>(
             (left, right) =>
                 (left == null && right == null) ||

@@ -375,6 +375,56 @@ public sealed class PaymentProcessingIntegrationTests : IAsyncLifetime
         Assert.True(paths.TryGetProperty("/api/v1/payments/{paymentId}/cancel", out _));
     }
 
+    [Fact]
+    public async Task ConcurrentCaptureRequests_AndExpiredIdempotencyPruning_ShouldPreserveFinancialConsistency()
+    {
+        using var client = CreateMerchantClient(_merchantAKey);
+
+        using var createReq = CreateIdempotentPost(
+            "/api/v1/payments",
+            "idem-conc-create-1",
+            new CreatePaymentRequest(3500, "USD", MerchantReference: "CONC-CAP-1", CaptureImmediately: false));
+        var createResp = await client.SendAsync(createReq);
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var payment = (await createResp.Content.ReadFromJsonAsync<PaymentDto>())!;
+        Assert.Equal("Authorized", payment.Status);
+
+        // Fire two concurrent capture calls with DISTINCT idempotency keys against the same Authorized payment
+        var captureTask1 = client.SendAsync(CreateIdempotentPost(
+            $"/api/v1/payments/{payment.PublicId}/capture",
+            "idem-conc-cap-1",
+            new CapturePaymentRequest()));
+
+        var captureTask2 = client.SendAsync(CreateIdempotentPost(
+            $"/api/v1/payments/{payment.PublicId}/capture",
+            "idem-conc-cap-2",
+            new CapturePaymentRequest()));
+
+        var responses = await Task.WhenAll(captureTask1, captureTask2);
+        var statuses = responses.Select(r => r.StatusCode).ToArray();
+
+        Assert.Single(statuses, s => s == HttpStatusCode.OK);
+        Assert.Single(statuses, s => s is HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity);
+
+        var latest = await client.GetFromJsonAsync<PaymentDto>($"/api/v1/payments/{payment.PublicId}");
+        Assert.NotNull(latest);
+        Assert.Equal("Captured", latest!.Status);
+        Assert.Equal(3500, latest.CapturedAmount);
+        Assert.Single(latest.Attempts, a => a.Operation == "Capture" && a.Status == "Succeeded");
+
+        // Verify bounded expired idempotency cleanup removes expired records while preserving active ones
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentGatewayDbContext>();
+        var idempotency = scope.ServiceProvider.GetRequiredService<PaymentGateway.Application.Interfaces.IIdempotencyService>();
+
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE IdempotencyRecords SET ExpiresAtUtc = {DateTimeOffset.UtcNow.AddMinutes(-10)} WHERE ResponseResourceId = {payment.PublicId} AND Operation = 'create_payment'");
+
+        var pruned = await idempotency.PruneExpiredAsync(100);
+        Assert.True(pruned >= 1);
+        Assert.True(await db.IdempotencyRecords.AnyAsync(r => r.ResponseResourceId == payment.PublicId && r.Operation.StartsWith("capture:")));
+    }
+
     private HttpClient CreateMerchantClient(string apiKey)
     {
         var client = _factory.CreateClient();

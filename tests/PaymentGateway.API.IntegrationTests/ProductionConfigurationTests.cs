@@ -72,6 +72,25 @@ public sealed class ProductionConfigurationTests
     }
 
     [Fact]
+    public void ProductionConfigValidator_ShouldRejectDevSeedEmailOrPasswordOutsideDevelopment()
+    {
+        var aesKey = Convert.ToBase64String(new byte[32]);
+        var services = BuildServiceProvider(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Payments"] = "Server=sqlserver,1433;Database=PaymentGatewayDb_LocalStaging;Encrypt=True;",
+            ["Jwt:SigningKey"] = "0123456789abcdef0123456789abcdef_staging_key_entropy",
+            ["Security:MerchantCredentialPepper"] = "staging-pepper-value",
+            ["Security:WebhookSecretEncryptionKey"] = aesKey,
+            ["Cors:AllowedOrigins:0"] = "http://localhost:3001",
+            ["DevSeedAdmin:Enabled"] = "false",
+            ["DevSeedAdmin:Email"] = "accidental.dev@gateway.test"
+        });
+
+        var errors = ProductionConfigValidator.Validate(services, new TestHostEnvironment("Staging"));
+        Assert.Contains(errors, e => e.Contains("DevSeedAdmin", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ProductionConfigValidator_ShouldPassWhenValidStagingSettingsAreProvided()
     {
         var aesKey = Convert.ToBase64String(new byte[32]);
@@ -99,6 +118,7 @@ public sealed class ProductionConfigurationTests
         services.Configure<CorsOptions>(config.GetSection(CorsOptions.SectionName));
         services.Configure<AdminAuthOptions>(config.GetSection(AdminAuthOptions.SectionName));
         services.Configure<CookieAuthOptions>(config.GetSection(CookieAuthOptions.SectionName));
+        services.Configure<DevelopmentAdminSeedOptions>(config.GetSection(DevelopmentAdminSeedOptions.SectionName));
         return services.BuildServiceProvider();
     }
 

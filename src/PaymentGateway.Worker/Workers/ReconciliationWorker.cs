@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using PaymentGateway.Application.Interfaces;
 using PaymentGateway.Infrastructure.Logging;
@@ -35,6 +36,10 @@ public sealed class ReconciliationWorker : BackgroundService
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
                 var cycleId = Guid.NewGuid().ToString("N");
+                using var activity = OpenTelemetryRegistration.GatewayActivitySource.StartActivity("ReconciliationWorker.Cycle");
+                activity?.SetTag("correlation.id", cycleId);
+                var sw = Stopwatch.StartNew();
+
                 using var scope = _scopeFactory.CreateScope();
                 scope.ServiceProvider.GetRequiredService<CorrelationContext>().SetCorrelationId(cycleId);
 
@@ -44,9 +49,11 @@ public sealed class ReconciliationWorker : BackgroundService
                     {
                         var processor = scope.ServiceProvider.GetRequiredService<IReconciliationProcessor>();
                         var reconciled = await processor.ReconcilePendingAsync(_options.CurrentValue.BatchSize, stoppingToken);
+                        sw.Stop();
+                        activity?.SetTag("worker.processed_count", reconciled);
                         if (reconciled > 0)
                         {
-                            _logger.LogInformation("ReconciliationWorker reconciled {Count} items.", reconciled);
+                            _logger.LogInformation("ReconciliationWorker reconciled {Count} items in {DurationMs} ms.", reconciled, (long)sw.Elapsed.TotalMilliseconds);
                         }
 
                         await WorkerExecutionHelper.TryRecordSuccessAsync(
@@ -55,7 +62,8 @@ public sealed class ReconciliationWorker : BackgroundService
                             (int)interval.TotalSeconds,
                             reconciled,
                             _logger,
-                            stoppingToken);
+                            stoppingToken,
+                            (long)sw.Elapsed.TotalMilliseconds);
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
@@ -63,14 +71,16 @@ public sealed class ReconciliationWorker : BackgroundService
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogError(ex, "ReconciliationWorker cycle failed.");
+                        sw.Stop();
+                        _logger.LogError(ex, "ReconciliationWorker cycle failed after {DurationMs} ms.", (long)sw.Elapsed.TotalMilliseconds);
                         await WorkerExecutionHelper.TryRecordFailureAsync(
                             scope.ServiceProvider,
                             nameof(ReconciliationWorker),
                             (int)interval.TotalSeconds,
                             ex,
                             _logger,
-                            stoppingToken);
+                            stoppingToken,
+                            (long)sw.Elapsed.TotalMilliseconds);
                     }
                 }
             }

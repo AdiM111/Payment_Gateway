@@ -20,9 +20,12 @@ coverage.cobertura.xml
 *.ldf
 *.ndf
 *.bak
+*.dif
+*.trn
 *.dacpac
 *.db
 *.sqlite
+backups/
 
 # User secrets, certificates, keys & environment files
 secrets/
@@ -39,6 +42,7 @@ secrets.json
 !.env.docker.example
 !.env.staging.example
 !PaymentGateway.Frontend/.env.example
+!PaymentGateway.Frontend/.env.staging.example
 !PaymentGateway.Frontend/.env.development
 appsettings.Local.json
 appsettings.*.local.json
@@ -48,8 +52,8 @@ logs/
 *.log
 *.tmp
 
-# Node / React / Vite (PaymentGateway.Frontend)
-PaymentGateway.Frontend/node_modules/
+# Node / React / Vite
+node_modules/
 PaymentGateway.Frontend/dist/
 PaymentGateway.Frontend/dist-ssr/
 PaymentGateway.Frontend/.vite/
@@ -63,6 +67,9 @@ PaymentGateway.Frontend/*.local
 .DS_Store
 Thumbs.db
 .idea/
+
+# Performance benchmark runtime artifacts
+perf/results/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json

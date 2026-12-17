@@ -186,6 +186,18 @@ public sealed class IdempotencyService : IIdempotencyService
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<int> PruneExpiredAsync(
+        int batchSize = 500,
+        CancellationToken cancellationToken = default)
+    {
+        var boundedBatch = Math.Clamp(batchSize, 1, 2000);
+        var now = _clock.UtcNow;
+
+        return await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"DELETE TOP ({boundedBatch}) FROM IdempotencyRecords WHERE ExpiresAtUtc < {now}",
+            cancellationToken);
+    }
+
     internal static bool IsUniqueConstraintViolation(DbUpdateException exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)

@@ -18,10 +18,20 @@ namespace PaymentGateway.API.Controllers;
 public sealed class AdminMonitoringController : ControllerBase
 {
     private readonly IAdminMonitoringService _monitoringService;
+    private readonly IAdminObservabilityService _observabilityService;
+    private readonly IDatabaseBackupService _backupService;
+    private readonly IFinancialControlsService _financialControlsService;
 
-    public AdminMonitoringController(IAdminMonitoringService monitoringService)
+    public AdminMonitoringController(
+        IAdminMonitoringService monitoringService,
+        IAdminObservabilityService observabilityService,
+        IDatabaseBackupService backupService,
+        IFinancialControlsService financialControlsService)
     {
         _monitoringService = monitoringService;
+        _observabilityService = observabilityService;
+        _backupService = backupService;
+        _financialControlsService = financialControlsService;
     }
 
     [HttpGet("audit-logs")]
@@ -160,5 +170,113 @@ public sealed class AdminMonitoringController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         return Ok(await _monitoringService.GetWorkersHealthAsync(cancellationToken));
+    }
+
+    [HttpGet("observability/summary")]
+    [ProducesResponseType(typeof(AdminObservabilitySummaryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<AdminObservabilitySummaryDto>> GetObservabilitySummary(
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _observabilityService.GetSummaryAsync(cancellationToken));
+    }
+
+    [HttpGet("observability/health")]
+    [ProducesResponseType(typeof(AdminDetailedHealthDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<AdminDetailedHealthDto>> GetDetailedHealth(
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _observabilityService.GetDetailedHealthAsync(cancellationToken));
+    }
+
+    [HttpGet("observability/logs")]
+    [ProducesResponseType(typeof(PagedResult<AdminApplicationLogEntryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PagedResult<AdminApplicationLogEntryDto>>> ListApplicationLogs(
+        [FromQuery] int pageSize = 25,
+        [FromQuery] string? cursor = null,
+        [FromQuery] string? level = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? correlationId = null,
+        [FromQuery] DateTimeOffset? fromUtc = null,
+        [FromQuery] DateTimeOffset? toUtc = null,
+        [FromQuery] string? sortDirection = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new AdminListApplicationLogsQuery(
+            pageSize,
+            cursor,
+            level,
+            search,
+            correlationId,
+            fromUtc,
+            toUtc,
+            sortDirection);
+
+        return Ok(await _observabilityService.ListApplicationLogsAsync(query, cancellationToken));
+    }
+
+    [HttpGet("backups/capabilities")]
+    [ProducesResponseType(typeof(DatabaseCapabilitiesDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<DatabaseCapabilitiesDto>> GetBackupCapabilities(
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _backupService.GetCapabilitiesAsync(cancellationToken));
+    }
+
+    [HttpGet("backups/history")]
+    [ProducesResponseType(typeof(PagedResult<DatabaseBackupRecordDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PagedResult<DatabaseBackupRecordDto>>> ListBackupHistory(
+        [FromQuery] int pageSize = 25,
+        [FromQuery] string? cursor = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _backupService.ListBackupHistoryAsync(new PageRequest(pageSize, cursor), cancellationToken));
+    }
+
+    [HttpPost("backups")]
+    [Authorize(AuthenticationSchemes = AuthConstants.AdminScheme, Policy = AuthConstants.Policies.AdminSuperAdmin)]
+    [ProducesResponseType(typeof(DatabaseBackupRecordDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<DatabaseBackupRecordDto>> CreateDatabaseBackup(
+        [FromBody] CreateDatabaseBackupRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actor = User.Identity?.Name ?? "superadmin:unknown";
+        var created = await _backupService.CreateBackupAsync(
+            (request ?? new CreateDatabaseBackupRequest()).BackupType,
+            actor,
+            cancellationToken);
+
+        return StatusCode(StatusCodes.Status201Created, created);
+    }
+
+    [HttpPost("backups/prune")]
+    [Authorize(AuthenticationSchemes = AuthConstants.AdminScheme, Policy = AuthConstants.Policies.AdminSuperAdmin)]
+    [ProducesResponseType(typeof(BackupRetentionPruneResultDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<BackupRetentionPruneResultDto>> PruneExpiredBackups(
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _backupService.PruneExpiredBackupsAsync(cancellationToken));
+    }
+
+    [HttpGet("financial-controls/integrity")]
+    [ProducesResponseType(typeof(FinancialIntegrityReportDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<FinancialIntegrityReportDto>> VerifyFinancialIntegrity(
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _financialControlsService.VerifyLedgerIntegrityAsync(cancellationToken));
     }
 }

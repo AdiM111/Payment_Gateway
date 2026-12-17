@@ -937,6 +937,10 @@ public sealed class AdminMonitoringService : IAdminMonitoringService
                 ? $"Last cycle failed ({heartbeat.ConsecutiveFailures} consecutive failures)."
                 : "Worker heartbeat active within configured polling interval.";
 
+        var avgCycleMs = heartbeat.TotalDurationMs > 0 && (heartbeat.SuccessfulCycleCount + heartbeat.TotalFailureCount) > 0
+            ? Math.Round((double)heartbeat.TotalDurationMs / (heartbeat.SuccessfulCycleCount + heartbeat.TotalFailureCount), 2)
+            : (double?)null;
+
         return new AdminWorkerHealthDto(
             workerName,
             currentStatus,
@@ -951,7 +955,11 @@ public sealed class AdminMonitoringService : IAdminMonitoringService
             pendingWorkload,
             failedWorkload,
             Math.Max(processedCount, heartbeat.TotalProcessedCount),
-            oldestPendingAtUtc);
+            oldestPendingAtUtc,
+            heartbeat.SuccessfulCycleCount,
+            heartbeat.TotalFailureCount,
+            heartbeat.LastCycleDurationMs,
+            avgCycleMs);
     }
 
     private static AdminAuditLogSummaryDto ToAuditSummaryDto(

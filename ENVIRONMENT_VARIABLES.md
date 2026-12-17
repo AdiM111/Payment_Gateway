@@ -1,6 +1,6 @@
 # Environment Variables & Configuration Reference
 
-Never commit real secrets, connection passwords, signing keys, or encryption keys to source control. Use [`.env.example`](.env.example) as the general placeholder template (or [`.env.docker.example`](.env.docker.example) for isolated local Docker smoke testing, [`.env.staging.example`](.env.staging.example) behind TLS Staging), and managed secret stores (Kubernetes Secrets, Azure Key Vault, AWS Secrets Manager) for Production. Keep `DevSeedAdmin__Enabled` disabled (`false`) outside local `Development`.
+Never commit real secrets, connection passwords, signing keys, or encryption keys to source control. Use [`.env.example`](.env.example) as the general placeholder template, [`.env.docker.example`](.env.docker.example) for isolated local Docker smoke testing, [`.env.staging.example`](.env.staging.example) + [`PaymentGateway.Frontend/.env.staging.example`](PaymentGateway.Frontend/.env.staging.example) for Local Staging simulation (copying to ignored `.env.staging`), and managed secret stores (Kubernetes Secrets, Azure Key Vault, AWS Secrets Manager) for Production. Keep `DevSeedAdmin__Enabled` disabled (`false`) outside local `Development`.
 
 | Variable / Key | Required In | Description |
 |---|---|---|

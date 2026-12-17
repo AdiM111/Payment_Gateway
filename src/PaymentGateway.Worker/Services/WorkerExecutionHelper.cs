@@ -12,14 +12,20 @@ internal static class WorkerExecutionHelper
         int pollIntervalSeconds,
         int processedCount,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? durationMs = null)
     {
         try
         {
             var recorder = serviceProvider.GetService<IWorkerHeartbeatRecorder>();
             if (recorder is not null)
             {
-                await recorder.RecordSuccessAsync(workerName, pollIntervalSeconds, processedCount, cancellationToken);
+                await recorder.RecordSuccessAsync(
+                    workerName,
+                    pollIntervalSeconds,
+                    processedCount,
+                    durationMs,
+                    cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -38,14 +44,20 @@ internal static class WorkerExecutionHelper
         int pollIntervalSeconds,
         Exception exception,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? durationMs = null)
     {
         try
         {
             var recorder = serviceProvider.GetService<IWorkerHeartbeatRecorder>();
             if (recorder is not null)
             {
-                await recorder.RecordFailureAsync(workerName, pollIntervalSeconds, exception, cancellationToken);
+                await recorder.RecordFailureAsync(
+                    workerName,
+                    pollIntervalSeconds,
+                    exception,
+                    durationMs,
+                    cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

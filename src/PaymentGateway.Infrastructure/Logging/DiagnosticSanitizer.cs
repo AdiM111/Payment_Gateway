@@ -54,7 +54,11 @@ public static partial class DiagnosticSanitizer
         sanitized = RazorpayKeyRegex().Replace(sanitized, "$1[REDACTED]");
         sanitized = SendGridKeyRegex().Replace(sanitized, "SG.[REDACTED]");
         sanitized = WebhookSecretRegex().Replace(sanitized, "whsec_[REDACTED]");
+        sanitized = JwtTokenRegex().Replace(sanitized, "[REDACTED_JWT]");
+        sanitized = OtpAuthUriRegex().Replace(sanitized, "otpauth://[REDACTED]");
         sanitized = BearerTokenRegex().Replace(sanitized, "Bearer [REDACTED]");
+        sanitized = ConnectionStringPwdRegex().Replace(sanitized, "$1=[REDACTED]");
+        sanitized = UriCredentialRegex().Replace(sanitized, "$1[REDACTED]@");
         sanitized = KeyValueSecretRegex().Replace(sanitized, "$1=[REDACTED]");
         sanitized = CardDigitsRegex().Replace(sanitized, "[REDACTED_PAN]");
 
@@ -123,6 +127,42 @@ public static partial class DiagnosticSanitizer
         }
     }
 
+    public static string SanitizeQueryString(string? queryString)
+    {
+        if (string.IsNullOrWhiteSpace(queryString))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = queryString.TrimStart('?');
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var eq = parts[i].IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            var key = Uri.UnescapeDataString(parts[i][..eq]);
+            if (SensitiveDataDestructuringPolicy.IsSensitiveKey(key) ||
+                key.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
+                key.Contains("token", StringComparison.OrdinalIgnoreCase) ||
+                key.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+                key.Contains("key", StringComparison.OrdinalIgnoreCase))
+            {
+                parts[i] = $"{parts[i][..eq]}=[REDACTED]";
+            }
+        }
+
+        return "?" + string.Join('&', parts);
+    }
+
     [GeneratedRegex(@"\b(pg_(?:live|test)_[A-Za-z0-9]+)\.[A-Za-z0-9_\-]{8,}", RegexOptions.CultureInvariant)]
     private static partial Regex ApiKeySecretRegex();
 
@@ -137,6 +177,18 @@ public static partial class DiagnosticSanitizer
 
     [GeneratedRegex(@"(?i)\b(password|pwd|secret|token|apikey|api_key|keyhash|signingsecret|authorization|connectionstring|totp|recoverycode|mfaencryptionkey)\s*[:=]\s*([^;\s,]+)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyValueSecretRegex();
+
+    [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex JwtTokenRegex();
+
+    [GeneratedRegex(@"(?i)otpauth://[^\s""']+", RegexOptions.CultureInvariant)]
+    private static partial Regex OtpAuthUriRegex();
+
+    [GeneratedRegex(@"(?i)\b(Password|Pwd)\s*=\s*[^;\s""']+", RegexOptions.CultureInvariant)]
+    private static partial Regex ConnectionStringPwdRegex();
+
+    [GeneratedRegex(@"(https?://)[^:@\s/]+:[^@\s/]+@", RegexOptions.CultureInvariant)]
+    private static partial Regex UriCredentialRegex();
 
     [GeneratedRegex(@"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}", RegexOptions.CultureInvariant)]
     private static partial Regex BearerTokenRegex();

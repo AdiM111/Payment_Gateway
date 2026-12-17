@@ -1,13 +1,15 @@
+using System.Text;
 using FluentValidation;
 using PaymentGateway.Application.DTOs;
 using PaymentGateway.Application.Features.Merchants;
+using PaymentGateway.Domain.Enums;
 using PaymentGateway.Domain.ValueObjects;
 
 namespace PaymentGateway.Application.Validators;
 
-public sealed class CreateMerchantRequestValidator : AbstractValidator<CreateMerchantRequest>
+internal sealed class MerchantWriteRequestValidator : AbstractValidator<IMerchantWriteRequest>
 {
-    public CreateMerchantRequestValidator()
+    public MerchantWriteRequestValidator()
     {
         RuleFor(x => x.Name)
             .NotEmpty().WithMessage("Merchant name is required.")
@@ -23,6 +25,46 @@ public sealed class CreateMerchantRequestValidator : AbstractValidator<CreateMer
         RuleFor(x => x.DefaultProvider)
             .MaximumLength(64)
             .When(x => x.DefaultProvider is not null);
+
+        RuleFor(x => x.MaxPaymentAmountMinorUnits)
+            .GreaterThan(0)
+            .When(x => x.MaxPaymentAmountMinorUnits.HasValue)
+            .WithMessage("Merchant maximum payment amount must be positive when configured.");
+
+        RuleFor(x => x.ContactPerson)
+            .MaximumLength(150)
+            .When(x => !string.IsNullOrWhiteSpace(x.ContactPerson))
+            .WithMessage("Contact person must not exceed 150 characters.");
+
+        RuleFor(x => x.Email)
+            .MaximumLength(254)
+            .EmailAddress()
+            .When(x => !string.IsNullOrWhiteSpace(x.Email))
+            .WithMessage("Email must be a valid email address.");
+
+        RuleFor(x => x.Phone)
+            .MaximumLength(32)
+            .Matches(@"^\+?[0-9\s\-\(\)]{6,32}$")
+            .When(x => !string.IsNullOrWhiteSpace(x.Phone))
+            .WithMessage("Phone number must be 6-32 characters containing digits, spaces, hyphens, parentheses, or an optional leading '+'.");
+
+        RuleFor(x => x.BusinessAddress)
+            .MaximumLength(500)
+            .When(x => !string.IsNullOrWhiteSpace(x.BusinessAddress))
+            .WithMessage("Business address must not exceed 500 characters.");
+
+        RuleFor(x => x.BusinessType)
+            .MaximumLength(100)
+            .When(x => !string.IsNullOrWhiteSpace(x.BusinessType))
+            .WithMessage("Business type must not exceed 100 characters.");
+    }
+}
+
+public sealed class CreateMerchantRequestValidator : AbstractValidator<CreateMerchantRequest>
+{
+    public CreateMerchantRequestValidator()
+    {
+        Include(new MerchantWriteRequestValidator());
     }
 }
 
@@ -30,20 +72,98 @@ public sealed class UpdateMerchantRequestValidator : AbstractValidator<UpdateMer
 {
     public UpdateMerchantRequestValidator()
     {
-        RuleFor(x => x.Name)
-            .NotEmpty().WithMessage("Merchant name is required.")
-            .MaximumLength(200).WithMessage("Merchant name must not exceed 200 characters.");
+        Include(new MerchantWriteRequestValidator());
+    }
+}
 
-        RuleFor(x => x.AllowedCurrencies)
-            .NotEmpty().WithMessage("At least one ISO 4217 currency is required.");
+public sealed class AdminListMerchantsQueryValidator : AbstractValidator<AdminListMerchantsQuery>
+{
+    private static readonly HashSet<string> AllowedSortFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "name",
+        "status",
+        "createdAtUtc",
+        "updatedAtUtc"
+    };
 
-        RuleForEach(x => x.AllowedCurrencies)
-            .Must(Currency.IsSupported)
-            .WithMessage("'{PropertyValue}' is not a supported ISO 4217 currency code.");
+    private static readonly HashSet<string> AllowedDirections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "asc",
+        "desc"
+    };
 
-        RuleFor(x => x.DefaultProvider)
-            .MaximumLength(64)
-            .When(x => x.DefaultProvider is not null);
+    public AdminListMerchantsQueryValidator()
+    {
+        RuleFor(x => x.PageSize)
+            .InclusiveBetween(1, PageRequestValidator.MaxPageSize)
+            .WithMessage($"PageSize must be between 1 and {PageRequestValidator.MaxPageSize}.");
+
+        RuleFor(x => x.Cursor)
+            .MaximumLength(256)
+            .Must(IsValidOffsetCursor)
+            .When(x => !string.IsNullOrWhiteSpace(x.Cursor))
+            .WithMessage("Cursor is invalid.");
+
+        RuleFor(x => x.Search)
+            .MaximumLength(128)
+            .When(x => x.Search is not null);
+
+        RuleFor(x => x.Status)
+            .Must(s => Enum.TryParse<MerchantStatus>(s!.Trim(), ignoreCase: true, out _))
+            .When(x => !string.IsNullOrWhiteSpace(x.Status))
+            .WithMessage("Invalid merchant status filter. Allowed values: Pending, Active, Suspended, Closed.");
+
+        RuleFor(x => x.ToUtc)
+            .GreaterThanOrEqualTo(x => x.FromUtc!.Value)
+            .When(x => x.FromUtc.HasValue && x.ToUtc.HasValue)
+            .WithMessage("ToUtc must be greater than or equal to FromUtc.");
+
+        RuleFor(x => x.SortBy)
+            .Must(s => AllowedSortFields.Contains(s!.Trim()))
+            .When(x => !string.IsNullOrWhiteSpace(x.SortBy))
+            .WithMessage("SortBy must be Name, Status, CreatedAtUtc, or UpdatedAtUtc.");
+
+        RuleFor(x => x.SortDirection)
+            .Must(s => AllowedDirections.Contains(s!.Trim()))
+            .When(x => !string.IsNullOrWhiteSpace(x.SortDirection))
+            .WithMessage("SortDirection must be asc or desc.");
+    }
+
+    private static bool IsValidOffsetCursor(string? cursor)
+    {
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return true;
+        }
+
+        try
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+            var parts = decoded.Split('|');
+            return parts.Length == 2 &&
+                   parts[0] == "off" &&
+                   int.TryParse(parts[1], out var offset) &&
+                   offset >= 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+
+public sealed class AdminMerchantPaymentSummaryQueryValidator : AbstractValidator<AdminMerchantPaymentSummaryQuery>
+{
+    public AdminMerchantPaymentSummaryQueryValidator()
+    {
+        RuleFor(x => x.MerchantPublicId)
+            .NotEmpty().WithMessage("Merchant ID is required.")
+            .MaximumLength(40);
+
+        RuleFor(x => x.ToUtc)
+            .GreaterThanOrEqualTo(x => x.FromUtc!.Value)
+            .When(x => x.FromUtc.HasValue && x.ToUtc.HasValue)
+            .WithMessage("ToUtc must be greater than or equal to FromUtc.");
     }
 }
 

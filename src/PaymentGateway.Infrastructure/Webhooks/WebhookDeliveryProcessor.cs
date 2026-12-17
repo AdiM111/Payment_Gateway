@@ -84,6 +84,11 @@ public sealed class WebhookDeliveryProcessor : IWebhookDeliveryProcessor
 
         foreach (var snapshot in deliveries)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
             outboxMap.TryGetValue(snapshot.OutboxMessageId, out var outbox);
             endpointMap.TryGetValue(snapshot.MerchantWebhookEndpointId, out var endpointSnapshot);
             await ExecuteSingleDeliveryAsync(snapshot, outbox, endpointSnapshot, cancellationToken);

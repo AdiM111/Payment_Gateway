@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using PaymentGateway.Infrastructure.Logging;
 using Serilog.Context;
@@ -5,7 +6,8 @@ using Serilog.Context;
 namespace PaymentGateway.API.Middleware;
 
 /// <summary>
-/// Reads or generates an X-Correlation-Id for every HTTP request and attaches it to logs and responses.
+/// Reads or generates a validated X-Correlation-Id for every HTTP request and attaches it to
+/// OpenTelemetry Activity tags/baggage, Serilog LogContext, and HTTP response headers.
 /// </summary>
 public sealed partial class CorrelationIdMiddleware
 {
@@ -22,11 +24,14 @@ public sealed partial class CorrelationIdMiddleware
     {
         var incoming = context.Request.Headers[HeaderName].FirstOrDefault();
         var correlationId = IsValidCorrelationId(incoming)
-            ? incoming!
+            ? incoming!.Trim()
             : Guid.NewGuid().ToString("N");
 
         correlationContext.SetCorrelationId(correlationId);
         context.TraceIdentifier = correlationId;
+
+        Activity.Current?.SetTag("correlation.id", correlationId);
+        Activity.Current?.SetBaggage("correlation.id", correlationId);
 
         context.Response.OnStarting(() =>
         {

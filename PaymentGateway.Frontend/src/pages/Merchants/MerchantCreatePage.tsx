@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { Card, MissingApiNotice, PageHeader } from '../../components/common';
+import { Card, PageHeader } from '../../components/common';
 import { MerchantForm } from '../../components/merchants/MerchantForm';
 import { useToast } from '../../contexts/ToastContext';
 import { ApiError } from '../../services/api/apiErrorHandler';
@@ -39,19 +39,13 @@ export function MerchantCreatePage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
       <PageHeader
         title="Register Merchant"
-        subtitle="Provision a new merchant tenant using the backend CreateMerchantRequest contract."
+        subtitle="Provision a new merchant tenant with business contact metadata, currencies, and payment policies."
         actions={
           <Link to="/admin/merchants" className="btn">
             <ArrowLeft size={14} />
             <span>Back to Merchants</span>
           </Link>
         }
-      />
-
-      <MissingApiNotice
-        title="Supported backend registration fields"
-        description="The backend CreateMerchantRequest DTO accepts Name, AllowedCurrencies, DefaultProvider, MaxPaymentAmountMinorUnits, and AllowedReturnDomains. ContactPerson, Email, Phone, BusinessAddress, and BusinessType do not exist on the backend entity."
-        missingEndpoints={['CreateMerchantRequest (extended profile fields)']}
       />
 
       <Card title="Merchant Profile & Payment Policy">

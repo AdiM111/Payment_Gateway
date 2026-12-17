@@ -24,11 +24,12 @@ public sealed class WorkerHeartbeatRecorder : IWorkerHeartbeatRecorder
         string workerName,
         int pollIntervalSeconds,
         int processedCount,
+        long? durationMs,
         CancellationToken cancellationToken = default)
     {
         var now = _clock.UtcNow;
         var heartbeat = await GetOrCreateAsync(workerName, pollIntervalSeconds, now, cancellationToken);
-        heartbeat.RecordCycleSuccess(pollIntervalSeconds, processedCount, now);
+        heartbeat.RecordCycleSuccess(pollIntervalSeconds, processedCount, now, durationMs);
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
@@ -36,6 +37,7 @@ public sealed class WorkerHeartbeatRecorder : IWorkerHeartbeatRecorder
         string workerName,
         int pollIntervalSeconds,
         Exception exception,
+        long? durationMs,
         CancellationToken cancellationToken = default)
     {
         var now = _clock.UtcNow;
@@ -43,7 +45,8 @@ public sealed class WorkerHeartbeatRecorder : IWorkerHeartbeatRecorder
         heartbeat.RecordCycleFailure(
             pollIntervalSeconds,
             DiagnosticSanitizer.SanitizeException(exception) ?? "Worker cycle failed.",
-            now);
+            now,
+            durationMs);
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 

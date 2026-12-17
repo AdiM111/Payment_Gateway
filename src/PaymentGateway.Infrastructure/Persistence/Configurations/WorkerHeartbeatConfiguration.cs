@@ -27,7 +27,10 @@ public sealed class WorkerHeartbeatConfiguration : IEntityTypeConfiguration<Work
         builder.Property(w => w.LastBatchProcessedCount).IsRequired();
         builder.Property(w => w.TotalProcessedCount).IsRequired();
         builder.Property(w => w.TotalFailureCount).IsRequired();
+        builder.Property(w => w.SuccessfulCycleCount).IsRequired().HasDefaultValue(0L);
         builder.Property(w => w.ConsecutiveFailures).IsRequired();
+        builder.Property(w => w.LastCycleDurationMs);
+        builder.Property(w => w.TotalDurationMs).IsRequired().HasDefaultValue(0L);
         builder.Property(w => w.UpdatedAtUtc).IsRequired();
     }
 }

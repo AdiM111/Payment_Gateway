@@ -260,6 +260,90 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                     b.ToTable("AuditEntries", (string)null);
                 });
 
+            modelBuilder.Entity("PaymentGateway.Domain.Entities.DatabaseBackupRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BackupType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("CheckpointLsn")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("DatabaseBackupLsn")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("DatabaseName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<long?>("DurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("FailureSummary")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("nvarchar(1024)");
+
+                    b.Property<long?>("FileSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("FirstLsn")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsChecksumVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsCompressed")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LastLsn")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("RecoveryModel")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("TriggeredBy")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAtUtc")
+                        .HasDatabaseName("IX_DatabaseBackupRecords_StartedAtUtc");
+
+                    b.HasIndex("BackupType", "Status", "StartedAtUtc")
+                        .HasDatabaseName("IX_DatabaseBackupRecords_Type_Status_StartedAtUtc");
+
+                    b.ToTable("DatabaseBackupRecords", (string)null);
+                });
+
             modelBuilder.Entity("PaymentGateway.Domain.Entities.EmailDeliveryRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -391,12 +475,28 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(1000)")
                         .HasColumnName("AllowedReturnDomains");
 
+                    b.Property<string>("BusinessAddress")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("BusinessType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ContactPerson")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("datetimeoffset");
 
                     b.Property<string>("DefaultProvider")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(254)
+                        .HasColumnType("nvarchar(254)");
 
                     b.Property<long?>("MaxPaymentAmountMinorUnits")
                         .HasColumnType("bigint");
@@ -405,6 +505,10 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
 
                     b.Property<string>("PublicId")
                         .IsRequired()
@@ -427,13 +531,25 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedAtUtc")
+                        .HasDatabaseName("IX_Merchants_CreatedAtUtc");
+
+                    b.HasIndex("Email")
+                        .HasDatabaseName("IX_Merchants_Email");
+
                     b.HasIndex("Name")
                         .IsUnique()
                         .HasDatabaseName("UX_Merchants_Name");
 
+                    b.HasIndex("Phone")
+                        .HasDatabaseName("IX_Merchants_Phone");
+
                     b.HasIndex("PublicId")
                         .IsUnique()
                         .HasDatabaseName("UX_Merchants_PublicId");
+
+                    b.HasIndex("Status", "CreatedAtUtc")
+                        .HasDatabaseName("IX_Merchants_Status_CreatedAtUtc");
 
                     b.ToTable("Merchants", null, t =>
                         {
@@ -746,6 +862,12 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Payments_PublicId");
 
+                    b.HasIndex("CreatedAtUtc", "Status")
+                        .HasDatabaseName("IX_Payments_CreatedAtUtc_Status");
+
+                    b.HasIndex("MerchantId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_Payments_MerchantId_CreatedAtUtc");
+
                     b.HasIndex("MerchantId", "MerchantReference")
                         .IsUnique()
                         .HasDatabaseName("UX_Payments_MerchantId_MerchantReference")
@@ -757,6 +879,9 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Provider", "ProviderReference")
                         .HasDatabaseName("IX_Payments_Provider_ProviderReference");
+
+                    b.HasIndex("Status", "CreatedAtUtc")
+                        .HasDatabaseName("IX_Payments_Status_CreatedAtUtc");
 
                     b.HasIndex("MerchantId", "Status", "CreatedAtUtc")
                         .HasDatabaseName("IX_Payments_MerchantId_Status_CreatedAtUtc");
@@ -837,8 +962,14 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_PaymentAttempts_PaymentId_AttemptNumber");
 
+                    b.HasIndex("PaymentId", "Status")
+                        .HasDatabaseName("IX_PaymentAttempts_PaymentId_Status");
+
                     b.HasIndex("Provider", "ProviderReference")
                         .HasDatabaseName("IX_PaymentAttempts_Provider_ProviderReference");
+
+                    b.HasIndex("StartedAtUtc", "Status")
+                        .HasDatabaseName("IX_PaymentAttempts_StartedAtUtc_Status");
 
                     b.ToTable("PaymentAttempts", null, t =>
                         {
@@ -1047,6 +1178,9 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Refunds_PublicId");
 
+                    b.HasIndex("CreatedAtUtc", "Status")
+                        .HasDatabaseName("IX_Refunds_CreatedAtUtc_Status");
+
                     b.HasIndex("MerchantId", "CreatedAtUtc")
                         .HasDatabaseName("IX_Refunds_MerchantId_CreatedAtUtc");
 
@@ -1147,6 +1281,9 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                     b.Property<int>("LastBatchProcessedCount")
                         .HasColumnType("int");
 
+                    b.Property<long?>("LastCycleDurationMs")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("LastErrorSummary")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -1167,6 +1304,16 @@ namespace PaymentGateway.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<long>("SuccessfulCycleCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
+                    b.Property<long>("TotalDurationMs")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
 
                     b.Property<long>("TotalFailureCount")
                         .HasColumnType("bigint");

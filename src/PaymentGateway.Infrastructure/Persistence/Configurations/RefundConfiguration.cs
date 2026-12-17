@@ -96,6 +96,9 @@ public sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.HasIndex(r => new { r.MerchantId, r.CreatedAtUtc })
             .HasDatabaseName("IX_Refunds_MerchantId_CreatedAtUtc");
 
+        builder.HasIndex(r => new { r.CreatedAtUtc, r.Status })
+            .HasDatabaseName("IX_Refunds_CreatedAtUtc_Status");
+
         builder.Ignore(r => r.DomainEvents);
     }
 }

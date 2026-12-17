@@ -6,9 +6,9 @@
 |---|---|---|---|
 | `Merchants` | `Id` (`uniqueidentifier`) | `UX_Merchants_PublicId`, `UX_Merchants_Name` | `RowVersion`, `Status` string conversion, currency & domain checks |
 | `ApiCredentials` | `Id` | `UX_ApiCredentials_PublicId`, `UX_ApiCredentials_KeyPrefix`, `(MerchantId, RevokedAtUtc)` | Stores only `KeyPrefix` + PBKDF2-SHA512 `KeyHash` |
-| `Payments` | `Id` | `UX_Payments_PublicId`, `UX_Payments_MerchantId_MerchantReference` (filtered), `(MerchantId, Status, CreatedAtUtc)` | `RowVersion`, `AmountMinorUnits > 0`, `Captured <= Amount`, `Refunded <= Captured` |
-| `PaymentAttempts` | `Id` | `UX_PaymentAttempts_PublicId`, `(PaymentId, AttemptNumber)`, `(Provider, ProviderReference)` | Positive attempt number check |
-| `Refunds` | `Id` | `UX_Refunds_PublicId`, `UX_Refunds_PaymentId_IdempotencyKey`, `(PaymentId, Status)` | `RowVersion`, `AmountMinorUnits > 0` |
+| `Payments` | `Id` | `UX_Payments_PublicId`, `UX_Payments_MerchantId_MerchantReference` (filtered), `(MerchantId, Status, CreatedAtUtc)`, `IX_Payments_CreatedAtUtc_Status` | `RowVersion`, `AmountMinorUnits > 0`, `Captured <= Amount`, `Refunded <= Captured` |
+| `PaymentAttempts` | `Id` | `UX_PaymentAttempts_PublicId`, `(PaymentId, AttemptNumber)`, `(Provider, ProviderReference)`, `IX_PaymentAttempts_StartedAtUtc_Status` | Positive attempt number check |
+| `Refunds` | `Id` | `UX_Refunds_PublicId`, `UX_Refunds_PaymentId_IdempotencyKey`, `(PaymentId, Status)`, `IX_Refunds_CreatedAtUtc_Status` | `RowVersion`, `AmountMinorUnits > 0` |
 | `IdempotencyRecords` | `Id` | `UX_IdempotencyRecords_MerchantId_KeyHash`, `(ExpiresAtUtc)` | Prevents concurrent duplicate charges/refunds |
 | `ProviderEvents` | `Id` | `UX_ProviderEvents_Provider_ProviderEventId`, `(Outcome, ReceivedAtUtc)` | Provider-level webhook deduplication |
 | `MerchantWebhookEndpoints` | `Id` | `UX_MerchantWebhookEndpoints_PublicId`, `(MerchantId, Status)` | `RowVersion` |
@@ -30,6 +30,8 @@
 5. `Phase6WebhooksOutboxAndSecrets`
 6. `Phase79WorkerHeartbeats`
 7. `Phase710AdminAuthAndRefreshTokens`
+8. `Phase720DashboardAggregationIndexes` (adds cross-merchant UTC range indexes `IX_Payments_CreatedAtUtc_Status`, `IX_Refunds_CreatedAtUtc_Status`, `IX_PaymentAttempts_StartedAtUtc_Status`)
+9. `Phase720ObservabilityWorkerTelemetry` (adds `SuccessfulCycleCount`, `LastCycleDurationMs`, `TotalDurationMs` onto `WorkerHeartbeats`)
 
 All migrations are **additive**. Auto-migration on API startup is intentionally **disabled**.
 
@@ -48,3 +50,4 @@ All migrations are **additive**. Auto-migration on API startup is intentionally 
   dotnet ef migrations script --idempotent --project src/PaymentGateway.Infrastructure --startup-project src/PaymentGateway.API --output artifacts/migration.sql
   ```
 - **Restore & Verify:** Restore into an isolated staging/recovery database (`WITH RECOVERY`), run `RESTORE VERIFYONLY`, and validate row counts/migrations history (`__EFMigrationsHistory`) before cutting traffic back.
+- **Complete Backup & DR Runbook:** See [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md) and helper scripts [backup-database.ps1](scripts/backup-database.ps1) and [restore-database.ps1](scripts/restore-database.ps1) (tracked via `DatabaseBackupRecords` and `IDatabaseBackupService`).

@@ -15,6 +15,7 @@ public static class RateLimitPolicies
     public const string AuthLogin = "AuthLogin";
     public const string PasswordReset = "PasswordReset";
     public const string MfaVerify = "MfaVerify";
+    public const string WebhookInbound = "WebhookInbound";
 }
 
 public sealed class PaymentRateLimitingOptions
@@ -71,6 +72,15 @@ public sealed class MfaVerifyRateLimitingOptions
     public int WindowSeconds { get; set; } = 60;
 }
 
+public sealed class WebhookInboundRateLimitingOptions
+{
+    public const string SectionName = "RateLimiting:WebhookInbound";
+
+    public int PermitLimit { get; set; } = 120;
+
+    public int WindowSeconds { get; set; } = 60;
+}
+
 public static class RateLimitingConfiguration
 {
     public static IServiceCollection AddGatewayRateLimiting(
@@ -83,6 +93,7 @@ public static class RateLimitingConfiguration
         services.Configure<AuthLoginRateLimitingOptions>(configuration.GetSection(AuthLoginRateLimitingOptions.SectionName));
         services.Configure<PasswordResetRateLimitingOptions>(configuration.GetSection(PasswordResetRateLimitingOptions.SectionName));
         services.Configure<MfaVerifyRateLimitingOptions>(configuration.GetSection(MfaVerifyRateLimitingOptions.SectionName));
+        services.Configure<WebhookInboundRateLimitingOptions>(configuration.GetSection(WebhookInboundRateLimitingOptions.SectionName));
 
         services.AddRateLimiter(rateLimiterOptions =>
         {
@@ -209,6 +220,22 @@ public static class RateLimitingConfiguration
                 var cfg = httpContext.RequestServices.GetRequiredService<IOptionsMonitor<MfaVerifyRateLimitingOptions>>().CurrentValue;
                 return RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey: $"auth:mfa:{ip}",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = Math.Max(1, cfg.PermitLimit),
+                        Window = TimeSpan.FromSeconds(Math.Max(1, cfg.WindowSeconds)),
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+
+            rateLimiterOptions.AddPolicy(RateLimitPolicies.WebhookInbound, httpContext =>
+            {
+                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var cfg = httpContext.RequestServices.GetRequiredService<IOptionsMonitor<WebhookInboundRateLimitingOptions>>().CurrentValue;
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: $"webhook:in:{ip}",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = Math.Max(1, cfg.PermitLimit),

@@ -1,0 +1,105 @@
+name: Dependency Security Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: PaymentGateway.Frontend/package-lock.json
+
+      - name: Prepare audit output directory
+        run: mkdir -p audit-reports
+
+      - name: Audit NuGet vulnerabilities (direct & transitive) and inspect deprecated/outdated
+        run: |
+          dotnet restore PaymentGateway.sln
+          dotnet list PaymentGateway.sln package --vulnerable --include-transitive | tee audit-reports/nuget-vulnerable.txt
+          dotnet list PaymentGateway.sln package --deprecated | tee audit-reports/nuget-deprecated.txt || true
+          dotnet list PaymentGateway.sln package --outdated | tee audit-reports/nuget-outdated.txt || true
+
+          if grep -qiE "Critical|High|Moderate" audit-reports/nuget-vulnerable.txt; then
+            echo "ERROR: Unresolved Moderate, High, or Critical NuGet vulnerabilities detected."
+            exit 1
+          fi
+
+      - name: Verify frontend lockfile consistency & audit npm packages
+        working-directory: PaymentGateway.Frontend
+        run: |
+          npm ci
+          npm audit --json > ../audit-reports/npm-audit.json || true
+          npm audit --audit-level=high | tee ../audit-reports/npm-audit.txt
+
+      - name: Scan repository for secret leakage & workflow security hygiene
+        run: |
+          if grep -rnE --exclude-dir=__tests__ "BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY|pg_live_[A-Za-z0-9]{12}\.[A-Za-z0-9_-]{16,}|SG\.[A-Za-z0-9_-]{12,}|rzp_live_[A-Za-z0-9]{10,}" src/ PaymentGateway.Frontend/src/ .github/; then
+            echo "ERROR: Potential real secret material detected."
+            exit 1
+          fi
+
+          python3 -c '
+          import glob, re, yaml
+          sha_re = re.compile(r"@([0-9a-f]{40})\b")
+          for wf in sorted(glob.glob(".github/workflows/*.yml")):
+              with open(wf, encoding="utf-8") as fh:
+                  text = fh.read()
+              data = yaml.safe_load(text)
+              triggers = data.get("on", data.get(True, {}))
+              if isinstance(triggers, dict) and "pull_request_target" in triggers:
+                  raise SystemExit(f"ERROR: pull_request_target trigger forbidden in {wf}")
+              for idx, line in enumerate(text.splitlines(), 1):
+                  if re.match(r"^\s*-?\s*uses:\s*", line) and not sha_re.search(line):
+                      raise SystemExit(f"ERROR: Unpinned Action in {wf}:{idx}: {line}")
+          '
+
+      - name: Upload security audit artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dependency-security-audit
+          path: audit-reports/
+          retention-days: 14
+
+      - name: Write security & dependency audit summary
+        if: always()
+        run: |
+          {
+            echo "## Dependency & Security Audit Summary"
+            echo "| Check | Policy | Status |"
+            echo "|---|---|---|"
+            echo "| NuGet Vulnerable Scan | Fail on Moderate / High / Critical | \`${{ job.status }}\` |"
+            echo "| npm Lockfile & Audit | \`npm ci\` + fail on High / Critical | \`${{ job.status }}\` |"
+            echo "| Secret & Workflow SHA Hygiene | Zero secrets, SHA-pinned Actions | \`${{ job.status }}\` |"
+            echo ""
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Reports archived in \`dependency-security-audit\` artifact."
+          } >> "$GITHUB_STEP_SUMMARY"

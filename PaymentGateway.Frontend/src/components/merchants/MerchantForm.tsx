@@ -48,18 +48,91 @@ export function MerchantForm({
     <form onSubmit={handleFormSubmit} className="stack-form" noValidate>
       {displayError && <ErrorBanner title="Merchant validation error" message={displayError} />}
 
-      <div className="form-field">
-        <label htmlFor="m-name">Merchant Name</label>
-        <input
-          id="m-name"
-          className="input-control"
-          required
-          maxLength={200}
-          disabled={disabled || submitting}
-          value={values.name}
-          onChange={(e) => setValues({ ...values, name: e.target.value })}
-          placeholder="Acme Commerce"
-        />
+      <div className="two-col-grid">
+        <div className="form-field">
+          <label htmlFor="m-name">Merchant Name</label>
+          <input
+            id="m-name"
+            className="input-control"
+            required
+            maxLength={200}
+            disabled={disabled || submitting}
+            value={values.name}
+            onChange={(e) => setValues({ ...values, name: e.target.value })}
+            placeholder="Acme Commerce"
+          />
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="m-btype">Business Type (optional)</label>
+          <input
+            id="m-btype"
+            className="input-control"
+            maxLength={100}
+            disabled={disabled || submitting}
+            value={values.businessType ?? ''}
+            onChange={(e) => setValues({ ...values, businessType: e.target.value })}
+            placeholder="E-Commerce, SaaS, Marketplace"
+          />
+        </div>
+      </div>
+
+      <div className="two-col-grid">
+        <div className="form-field">
+          <label htmlFor="m-contact">Contact Person (optional)</label>
+          <input
+            id="m-contact"
+            className="input-control"
+            maxLength={150}
+            disabled={disabled || submitting}
+            value={values.contactPerson ?? ''}
+            onChange={(e) => setValues({ ...values, contactPerson: e.target.value })}
+            placeholder="Jane Doe"
+          />
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="m-email">Contact Email (optional)</label>
+          <input
+            id="m-email"
+            type="email"
+            className="input-control"
+            maxLength={254}
+            disabled={disabled || submitting}
+            value={values.email ?? ''}
+            onChange={(e) => setValues({ ...values, email: e.target.value })}
+            placeholder="ops@acmecommerce.com"
+          />
+        </div>
+      </div>
+
+      <div className="two-col-grid">
+        <div className="form-field">
+          <label htmlFor="m-phone">Phone (optional)</label>
+          <input
+            id="m-phone"
+            type="tel"
+            className="input-control"
+            maxLength={32}
+            disabled={disabled || submitting}
+            value={values.phone ?? ''}
+            onChange={(e) => setValues({ ...values, phone: e.target.value })}
+            placeholder="+1 555 010 9900"
+          />
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="m-address">Business Address (optional)</label>
+          <input
+            id="m-address"
+            className="input-control"
+            maxLength={500}
+            disabled={disabled || submitting}
+            value={values.businessAddress ?? ''}
+            onChange={(e) => setValues({ ...values, businessAddress: e.target.value })}
+            placeholder="100 Market St, San Francisco, CA"
+          />
+        </div>
       </div>
 
       <div className="form-field">

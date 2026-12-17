@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Area,
   AreaChart,
@@ -21,6 +22,9 @@ import type {
 
 interface DashboardChartsProps {
   canReadPayments: boolean;
+  isAdmin?: boolean;
+  analyticsError?: string | null;
+  loading?: boolean;
   currencies: string[];
   selectedCurrency: string;
   onSelectCurrency: (currency: string) => void;
@@ -28,22 +32,45 @@ interface DashboardChartsProps {
   statusDistribution: StatusDistributionPoint[];
 }
 
-export function DashboardCharts({
+export const DashboardCharts = memo(function DashboardCharts({
   canReadPayments,
+  isAdmin = false,
+  analyticsError = null,
+  loading = false,
   currencies,
   selectedCurrency,
   onSelectCurrency,
   dailySeries,
   statusDistribution,
 }: DashboardChartsProps) {
-  if (!canReadPayments) {
+  if (!isAdmin && !canReadPayments) {
     return (
       <Card title="Payment & Refund Analytics">
         <EmptyState
           title="Merchant payment session required for charts"
-          description="Connect a Merchant API Key with 'payments:read' (or implement GET /api/v1/admin/dashboard/analytics) to visualize daily volume, success/failure trends, status distribution, attempts, and refunds."
-          badgeText="Merchant API"
+          description="Authenticate as an authorized Admin user or a Merchant API Key with 'payments:read' to visualize daily volume, success/failure trends, status distribution, attempts, and refunds."
+          badgeText="Permission required"
         />
+      </Card>
+    );
+  }
+
+  if (analyticsError && dailySeries.length === 0 && statusDistribution.length === 0) {
+    return (
+      <Card title="Payment & Refund Analytics">
+        <EmptyState
+          title="Analytics data unavailable"
+          description={`Failed to load analytics series: ${analyticsError}`}
+          badgeText="Error"
+        />
+      </Card>
+    );
+  }
+
+  if (loading && dailySeries.length === 0) {
+    return (
+      <Card title="Payment & Refund Analytics">
+        <div className="skeleton" style={{ width: '100%', height: '240px' }} />
       </Card>
     );
   }
@@ -75,7 +102,7 @@ export function DashboardCharts({
               badgeText="Empty"
             />
           ) : (
-            <div style={{ width: '100%', height: 240 }}>
+            <div style={{ width: '100%', height: 240, minWidth: 0 }}>
               <ResponsiveContainer>
                 <AreaChart data={dailySeries}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -104,7 +131,7 @@ export function DashboardCharts({
               badgeText="Empty"
             />
           ) : (
-            <div style={{ width: '100%', height: 240 }}>
+            <div style={{ width: '100%', height: 240, minWidth: 0 }}>
               <ResponsiveContainer>
                 <BarChart data={dailySeries}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -131,7 +158,7 @@ export function DashboardCharts({
               badgeText="Empty"
             />
           ) : (
-            <div style={{ width: '100%', height: 240 }}>
+            <div style={{ width: '100%', height: 240, minWidth: 0 }}>
               <ResponsiveContainer>
                 <BarChart data={statusDistribution}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -157,7 +184,7 @@ export function DashboardCharts({
               badgeText="Empty"
             />
           ) : (
-            <div style={{ width: '100%', height: 240 }}>
+            <div style={{ width: '100%', height: 240, minWidth: 0 }}>
               <ResponsiveContainer>
                 <LineChart data={dailySeries}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -194,7 +221,7 @@ export function DashboardCharts({
             badgeText="Empty"
           />
         ) : (
-          <div style={{ width: '100%', height: 220 }}>
+          <div style={{ width: '100%', height: 220, minWidth: 0 }}>
             <ResponsiveContainer>
               <BarChart data={dailySeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -221,4 +248,4 @@ export function DashboardCharts({
       </Card>
     </div>
   );
-}
+});

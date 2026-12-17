@@ -26,6 +26,11 @@ export interface MerchantDto {
   allowedReturnDomains: string[];
   createdAtUtc: string;
   updatedAtUtc: string | null;
+  contactPerson?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  businessAddress?: string | null;
+  businessType?: string | null;
 }
 
 export interface CreateMerchantRequest {
@@ -34,6 +39,11 @@ export interface CreateMerchantRequest {
   defaultProvider?: string | null;
   maxPaymentAmountMinorUnits?: number | null;
   allowedReturnDomains?: string[] | null;
+  contactPerson?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  businessAddress?: string | null;
+  businessType?: string | null;
 }
 
 export interface UpdateMerchantRequest {
@@ -42,6 +52,46 @@ export interface UpdateMerchantRequest {
   defaultProvider?: string | null;
   maxPaymentAmountMinorUnits?: number | null;
   allowedReturnDomains?: string[] | null;
+  contactPerson?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  businessAddress?: string | null;
+  businessType?: string | null;
+}
+
+export type MerchantSortField = 'createdAtUtc' | 'updatedAtUtc' | 'name' | 'status';
+
+export interface AdminListMerchantsParams {
+  pageSize?: number;
+  cursor?: string | null;
+  search?: string;
+  status?: string;
+  fromUtc?: string;
+  toUtc?: string;
+  sortBy?: MerchantSortField;
+  sortDirection?: 'asc' | 'desc';
+}
+
+export interface AdminMerchantPaymentSummaryDto {
+  merchantPublicId: string;
+  merchantName: string;
+  merchantStatus: string;
+  fromUtc: string | null;
+  toUtc: string | null;
+  totalPayments: number;
+  successfulPayments: number;
+  failedPayments: number;
+  pendingPayments: number;
+  cancelledPayments: number;
+  paymentSuccessRate: number | null;
+  totalRefunds: number;
+  succeededRefunds: number;
+  pendingRefunds: number;
+  failedRefunds: number;
+  cancelledRefunds: number;
+  lastPaymentAtUtc: string | null;
+  volumeByCurrency: DashboardCurrencyVolumeDto[];
+  refundsByCurrency: DashboardCurrencyRefundDto[];
 }
 
 export interface AuthenticatedMerchantProfileDto {
@@ -621,6 +671,87 @@ export interface AdminWebhookDeliveryDetailsDto {
   deliveredAtUtc: string | null;
   canRetry: boolean;
   auditHistory: AdminPaymentEventDto[];
+}
+
+export interface DashboardCurrencyVolumeDto {
+  currency: string;
+  paymentCount: number;
+  successfulPaymentCount: number;
+  capturedMinorUnits: number;
+  refundedMinorUnits: number;
+}
+
+export interface DashboardCurrencyRefundDto {
+  currency: string;
+  totalCount: number;
+  succeededCount: number;
+  pendingCount: number;
+  failedCount: number;
+  succeededMinorUnits: number;
+  pendingMinorUnits: number;
+}
+
+export interface AdminDashboardSummaryDto {
+  fromUtc: string;
+  toUtc: string;
+  totalMerchants: number;
+  activeMerchants: number;
+  newMerchantsInPeriod: number;
+  totalPayments: number;
+  successfulPayments: number;
+  failedPayments: number;
+  pendingPayments: number;
+  cancelledPayments: number;
+  paymentSuccessRate: number | null;
+  totalRefunds: number;
+  succeededRefunds: number;
+  pendingRefunds: number;
+  failedRefunds: number;
+  cancelledRefunds: number;
+  volumeByCurrency: DashboardCurrencyVolumeDto[];
+  refundsByCurrency: DashboardCurrencyRefundDto[];
+}
+
+export interface DashboardDailyAnalyticsPointDto {
+  date: string;
+  totalPayments: number;
+  successfulPayments: number;
+  failedPayments: number;
+  pendingPayments: number;
+  cancelledPayments: number;
+  attemptCount: number;
+  attemptSucceededCount: number;
+  attemptFailedCount: number;
+  refundCount: number;
+  succeededRefundCount: number;
+  capturedMinorUnits: number;
+  refundedMinorUnits: number;
+}
+
+export interface DashboardDailyCurrencyPointDto {
+  date: string;
+  currency: string;
+  paymentCount: number;
+  successfulPaymentCount: number;
+  capturedMinorUnits: number;
+  refundCount: number;
+  succeededRefundCount: number;
+  refundedMinorUnits: number;
+}
+
+export interface DashboardStatusCountDto {
+  status: string;
+  count: number;
+}
+
+export interface AdminDashboardAnalyticsDto {
+  fromUtc: string;
+  toUtc: string;
+  selectedCurrency: string | null;
+  availableCurrencies: string[];
+  dailySeries: DashboardDailyAnalyticsPointDto[];
+  dailyCurrencySeries: DashboardDailyCurrencyPointDto[];
+  statusDistribution: DashboardStatusCountDto[];
 }
 
 export interface RetryWebhookDeliveryResultDto {

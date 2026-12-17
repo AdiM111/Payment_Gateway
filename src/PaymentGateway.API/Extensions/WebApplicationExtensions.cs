@@ -44,11 +44,29 @@ public static class WebApplicationExtensions
             await next();
         });
         app.UseMiddleware<GlobalExceptionMiddleware>();
+        app.UseMiddleware<ApiPerformanceMiddleware>();
 
         app.UseSerilogRequestLogging(options =>
         {
             options.MessageTemplate =
                 "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+
+            options.GetLevel = (httpContext, _, ex) =>
+            {
+                if (ex is not null || httpContext.Response.StatusCode >= 500)
+                {
+                    return Serilog.Events.LogEventLevel.Error;
+                }
+
+                if (httpContext.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Serilog.Events.LogEventLevel.Verbose;
+                }
+
+                return httpContext.Response.StatusCode >= 400
+                    ? Serilog.Events.LogEventLevel.Warning
+                    : Serilog.Events.LogEventLevel.Information;
+            };
 
             options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
             {
@@ -79,6 +97,7 @@ public static class WebApplicationExtensions
         }
 
         app.UseCors(ServiceCollectionExtensions.FrontendCorsPolicy);
+        app.UseRequestTimeouts();
         app.UseAuthentication();
         app.UseRateLimiter();
         app.UseAuthorization();
@@ -101,7 +120,7 @@ public static class WebApplicationExtensions
                 [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
             },
             ResponseWriter = WriteHealthResponseAsync
-        }).AllowAnonymous();
+        }).AllowAnonymous().WithRequestTimeout("health");
 
         endpoints.MapHealthChecks("/health/ready", new HealthCheckOptions
         {
@@ -113,7 +132,7 @@ public static class WebApplicationExtensions
                 [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
             },
             ResponseWriter = WriteHealthResponseAsync
-        }).AllowAnonymous();
+        }).AllowAnonymous().WithRequestTimeout("health");
     }
 
     private static Task WriteHealthResponseAsync(HttpContext context, HealthReport report)
@@ -129,7 +148,9 @@ public static class WebApplicationExtensions
             {
                 name = entry.Key,
                 status = entry.Value.Status.ToString(),
-                description = entry.Value.Description,
+                description = entry.Value.Status == HealthStatus.Healthy
+                    ? "Operational"
+                    : "Dependency check degraded or unavailable.",
                 durationMs = Math.Round(entry.Value.Duration.TotalMilliseconds, 2)
             })
         };

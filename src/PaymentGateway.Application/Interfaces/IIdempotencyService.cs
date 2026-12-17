@@ -48,4 +48,8 @@ public interface IIdempotencyService
         int statusCode,
         string responseBody,
         CancellationToken cancellationToken = default);
+
+    Task<int> PruneExpiredAsync(
+        int batchSize = 500,
+        CancellationToken cancellationToken = default);
 }

@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using PaymentGateway.API.Configurations;
@@ -47,6 +48,7 @@ public sealed class RefundsController : ControllerBase
     [HttpPost("payments/{paymentId}/refunds")]
     [Authorize(Policy = AuthConstants.Policies.RefundsWrite)]
     [EnableRateLimiting(RateLimitPolicies.RefundCreate)]
+    [RequestTimeout("payment-mutation")]
     [ProducesResponseType(typeof(RefundDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(RefundDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]

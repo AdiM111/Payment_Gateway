@@ -134,7 +134,9 @@ public static class ProductionConfigValidator
 
         var devSeedOptions = services.GetService<IOptions<DevelopmentAdminSeedOptions>>()?.Value;
         if (devSeedOptions is not null &&
-            (devSeedOptions.Enabled || !string.IsNullOrWhiteSpace(devSeedOptions.Password)))
+            (devSeedOptions.Enabled ||
+             !string.IsNullOrWhiteSpace(devSeedOptions.Email) ||
+             !string.IsNullOrWhiteSpace(devSeedOptions.Password)))
         {
             errors.Add("DevSeedAdmin credentials must never be enabled or configured outside Development.");
         }

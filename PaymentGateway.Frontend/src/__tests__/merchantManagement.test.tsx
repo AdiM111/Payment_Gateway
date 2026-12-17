@@ -5,6 +5,7 @@ import { App } from '../App';
 import { ApiError } from '../services/api/apiErrorHandler';
 import { apiClient } from '../services/apiClient';
 import { merchantService } from '../services/merchantService';
+import { paymentService } from '../services/paymentService';
 import { systemService } from '../services/systemService';
 import {
   filterAndSortMerchants,
@@ -30,6 +31,11 @@ const activeMerchant: MerchantDto = {
   allowedReturnDomains: ['checkout.alpha.test'],
   createdAtUtc: '2026-12-10T10:00:00Z',
   updatedAtUtc: null,
+  contactPerson: 'Alice Morgan',
+  email: 'alice@alpha.test',
+  phone: '+1 415-555-0101',
+  businessAddress: '500 Howard St, San Francisco, CA',
+  businessType: 'Retail',
 };
 
 const suspendedMerchant: MerchantDto = {
@@ -42,6 +48,11 @@ const suspendedMerchant: MerchantDto = {
   allowedReturnDomains: [],
   createdAtUtc: '2026-12-12T10:00:00Z',
   updatedAtUtc: '2026-12-13T10:00:00Z',
+  contactPerson: 'Bob Lee',
+  email: 'bob@beta.test',
+  phone: '+81 3-5555-0199',
+  businessAddress: 'Minato City, Tokyo',
+  businessType: 'E-Commerce',
 };
 
 const closedMerchant: MerchantDto = {
@@ -122,10 +133,58 @@ describe('Phase 7.4 Merchant Management Unit & Integration Tests', () => {
       }),
     ).toMatchObject({ valid: false });
 
+    expect(
+      validateAndBuildMerchantRequest({
+        name: 'Valid Name',
+        currencies: 'USD',
+        defaultProvider: 'mock',
+        maxAmount: '5000',
+        allowedDomains: 'checkout.valid.com',
+        email: 'bad-email',
+      }),
+    ).toMatchObject({ valid: false });
+
+    expect(
+      validateAndBuildMerchantRequest({
+        name: 'Valid Name',
+        currencies: 'USD',
+        defaultProvider: 'mock',
+        maxAmount: '5000',
+        allowedDomains: 'checkout.valid.com',
+        email: 'ops@valid.com',
+        phone: 'not-valid-phone!',
+      }),
+    ).toMatchObject({ valid: false });
+
+    expect(
+      validateAndBuildMerchantRequest({
+        name: 'Valid Name',
+        currencies: 'USD',
+        defaultProvider: 'mock',
+        maxAmount: '5000',
+        allowedDomains: 'checkout.valid.com',
+        contactPerson: 'Jane Doe',
+        email: 'ops@valid.com',
+        phone: '+1 555-010-2000',
+        businessAddress: '100 Market St',
+        businessType: 'SaaS',
+      }),
+    ).toMatchObject({
+      valid: true,
+      payload: {
+        name: 'Valid Name',
+        contactPerson: 'Jane Doe',
+        email: 'ops@valid.com',
+        phone: '+1 555-010-2000',
+        businessAddress: '100 Market St',
+        businessType: 'SaaS',
+      },
+    });
+
     const list = [suspendedMerchant, activeMerchant];
     expect(
       filterAndSortMerchants(list, {
-        search: 'alpha',
+        search: 'alice@alpha',
         status: 'Active',
         fromDate: '2026-12-09',
         toDate: '2026-12-11',
@@ -146,7 +205,7 @@ describe('Phase 7.4 Merchant Management Unit & Integration Tests', () => {
     ).toEqual(['Beta Retail', 'Alpha Commerce']);
   });
 
-  it('supports listing, search, status filter, cursor pagination, create, duplicate conflict, details, edit, and activate/deactivate', async () => {
+  it('supports server-side listing, search, status/date filter, sorting, cursor pagination, create, details summary, edit, and activate/deactivate', async () => {
     const user = userEvent.setup();
     vi.spyOn(apiClient, 'get').mockResolvedValue({
       data: { items: [activeMerchant], pageSize: 1, nextCursor: null, hasMore: false },
@@ -154,23 +213,34 @@ describe('Phase 7.4 Merchant Management Unit & Integration Tests', () => {
 
     const listSpy = vi
       .spyOn(merchantService, 'listMerchants')
-      .mockResolvedValueOnce({
-        items: [activeMerchant, suspendedMerchant],
-        pageSize: 20,
-        nextCursor: 'cursor_p2',
-        hasMore: true,
-      })
-      .mockResolvedValueOnce({
-        items: [closedMerchant],
-        pageSize: 20,
-        nextCursor: null,
-        hasMore: false,
-      })
-      .mockResolvedValue({
-        items: [activeMerchant, suspendedMerchant],
-        pageSize: 20,
-        nextCursor: null,
-        hasMore: false,
+      .mockImplementation(async (paramsOrPageSize) => {
+        const params =
+          typeof paramsOrPageSize === 'object' && paramsOrPageSize !== null
+            ? paramsOrPageSize
+            : { pageSize: paramsOrPageSize };
+
+        if (params.status === 'Suspended') {
+          return {
+            items: [suspendedMerchant],
+            pageSize: 20,
+            nextCursor: null,
+            hasMore: false,
+          };
+        }
+        if (params.cursor === 'cursor_p2') {
+          return {
+            items: [closedMerchant],
+            pageSize: 20,
+            nextCursor: null,
+            hasMore: false,
+          };
+        }
+        return {
+          items: [activeMerchant, suspendedMerchant],
+          pageSize: 20,
+          nextCursor: 'cursor_p2',
+          hasMore: true,
+        };
       });
 
     vi.spyOn(merchantService, 'createMerchant')
@@ -179,18 +249,80 @@ describe('Phase 7.4 Merchant Management Unit & Integration Tests', () => {
         ...activeMerchant,
         publicId: 'mrc_new_99',
         name: 'Gamma Payments',
+        contactPerson: 'Grace Hopper',
+        email: 'grace@gamma.test',
+        phone: '+1 212-555-0144',
+        businessAddress: '200 Hudson St, NY',
+        businessType: 'Fintech',
       });
 
     vi.spyOn(merchantService, 'getMerchant').mockResolvedValue({
       ...activeMerchant,
       publicId: 'mrc_new_99',
       name: 'Gamma Payments',
+      contactPerson: 'Grace Hopper',
+      email: 'grace@gamma.test',
+      phone: '+1 212-555-0144',
+      businessAddress: '200 Hudson St, NY',
+      businessType: 'Fintech',
+    });
+
+    vi.spyOn(merchantService, 'getMerchantPaymentSummary').mockResolvedValue({
+      merchantPublicId: 'mrc_new_99',
+      merchantName: 'Gamma Payments',
+      merchantStatus: 'Active',
+      fromUtc: null,
+      toUtc: null,
+      totalPayments: 4,
+      successfulPayments: 3,
+      failedPayments: 1,
+      pendingPayments: 0,
+      cancelledPayments: 0,
+      paymentSuccessRate: 75.0,
+      totalRefunds: 1,
+      succeededRefunds: 1,
+      pendingRefunds: 0,
+      failedRefunds: 0,
+      cancelledRefunds: 0,
+      lastPaymentAtUtc: '2026-12-15T11:00:00Z',
+      volumeByCurrency: [
+        {
+          currency: 'USD',
+          paymentCount: 4,
+          successfulPaymentCount: 3,
+          capturedMinorUnits: 12500,
+          refundedMinorUnits: 2500,
+        },
+      ],
+      refundsByCurrency: [
+        {
+          currency: 'USD',
+          totalCount: 1,
+          succeededCount: 1,
+          pendingCount: 0,
+          failedCount: 0,
+          succeededMinorUnits: 2500,
+          pendingMinorUnits: 0,
+        },
+      ],
+    });
+
+    vi.spyOn(paymentService, 'listAdminPayments').mockResolvedValue({
+      items: [],
+      pageSize: 10,
+      nextCursor: null,
+      hasMore: false,
     });
 
     vi.spyOn(merchantService, 'updateMerchant').mockResolvedValue({
       ...activeMerchant,
       publicId: 'mrc_new_99',
       name: 'Gamma Payments Updated',
+      contactPerson: 'Grace Hopper',
+      email: 'grace@gamma.test',
+      phone: '+1 212-555-0144',
+      businessAddress: '200 Hudson St, NY',
+      businessType: 'Fintech',
     });
 
     vi.spyOn(merchantService, 'deactivateMerchant').mockResolvedValue({
@@ -205,24 +337,37 @@ describe('Phase 7.4 Merchant Management Unit & Integration Tests', () => {
     await user.type(screen.getByLabelText(/Admin Provisioning Key/i), 'admin-key');
     await user.click(screen.getByRole('button', { name: /Sign In/i }));
 
-    // Page 1 loaded with both merchants
+    // Page 1 loaded with both merchants & contact metadata, with no warning banner
     expect(await screen.findByText('Alpha Commerce')).toBeInTheDocument();
-    expect(screen.getByText('Beta Retail')).toBeInTheDocument();
+    expect(screen.getByText('alice@alpha.test')).toBeInTheDocument();
+    expect(screen.queryByText(/Backend DTO & server-side query scope/i)).not.toBeInTheDocument();
 
-    // Filter by status
+    // Server-side filter by status triggers API request with status=Suspended
     await user.selectOptions(screen.getByLabelText('Filter by merchant status'), 'Suspended');
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'Suspended', cursor: null }),
+        expect.anything(),
+      );
+    });
     expect(screen.queryByText('Alpha Commerce')).not.toBeInTheDocument();
     expect(screen.getByText('Beta Retail')).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Filter by merchant status'), '');
 
-    // Cursor pagination Next -> loads page 2
+    await user.selectOptions(screen.getByLabelText('Filter by merchant status'), '');
+    await screen.findByText('Alpha Commerce');
+
+    // Cursor pagination Next -> loads page 2 via cursor
     await user.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Closed Holdings')).toBeInTheDocument();
-    expect(listSpy).toHaveBeenLastCalledWith(20, 'cursor_p2', expect.anything());
+    expect(listSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageSize: 20, cursor: 'cursor_p2' }),
+      expect.anything(),
+    );
 
-    // Go to dedicated Create Merchant route
+    // Go to dedicated Create Merchant route & fill full profile
     await user.click(screen.getByRole('link', { name: /Register Page/i }));
     expect(await screen.findByRole('heading', { name: 'Register Merchant' })).toBeInTheDocument();
+    expect(screen.queryByText(/Supported backend registration fields/i)).not.toBeInTheDocument();
 
     // Duplicate 409 Conflict handling (rendered in form error banner + toast)
     await user.type(screen.getByLabelText('Merchant Name'), 'Alpha Commerce');
@@ -232,11 +377,23 @@ describe('Phase 7.4 Merchant Management Unit & Integration Tests', () => {
     );
     expect(dupErrors.length).toBeGreaterThanOrEqual(1);
 
-    // Create valid merchant -> redirects to details page
+    // Create valid merchant with business contact metadata -> redirects to details page
     await user.clear(screen.getByLabelText('Merchant Name'));
     await user.type(screen.getByLabelText('Merchant Name'), 'Gamma Payments');
+    await user.type(screen.getByLabelText(/Contact Person/i), 'Grace Hopper');
+    await user.type(screen.getByLabelText(/Contact Email/i), 'grace@gamma.test');
+    await user.type(screen.getByLabelText(/Phone/i), '+1 212-555-0144');
+    await user.type(screen.getByLabelText(/Business Address/i), '200 Hudson St, NY');
+    await user.type(screen.getByLabelText(/Business Type/i), 'Fintech');
     await user.click(screen.getByRole('button', { name: 'Create Merchant' }));
+
     expect(await screen.findByText('Tenant ID: mrc_new_99')).toBeInTheDocument();
+    expect(screen.getByText('Grace Hopper')).toBeInTheDocument();
+    expect(screen.getByText('grace@gamma.test')).toBeInTheDocument();
+    expect(screen.getByText('Fintech')).toBeInTheDocument();
+    expect(await screen.findByText('$125.00')).toBeInTheDocument();
+    expect(screen.getByText('Success rate: 75%')).toBeInTheDocument();
+    expect(screen.queryByText(/Per-merchant payment summary & contact metadata unavailable/i)).not.toBeInTheDocument();
 
     // Deactivate from Details page with ConfirmDialog
     await user.click(screen.getByRole('button', { name: 'Deactivate' }));

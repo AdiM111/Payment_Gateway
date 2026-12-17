@@ -98,6 +98,15 @@ public sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.HasIndex(p => new { p.MerchantId, p.Status, p.CreatedAtUtc })
             .HasDatabaseName("IX_Payments_MerchantId_Status_CreatedAtUtc");
 
+        builder.HasIndex(p => new { p.MerchantId, p.CreatedAtUtc })
+            .HasDatabaseName("IX_Payments_MerchantId_CreatedAtUtc");
+
+        builder.HasIndex(p => new { p.Status, p.CreatedAtUtc })
+            .HasDatabaseName("IX_Payments_Status_CreatedAtUtc");
+
+        builder.HasIndex(p => new { p.CreatedAtUtc, p.Status })
+            .HasDatabaseName("IX_Payments_CreatedAtUtc_Status");
+
         builder.HasIndex(p => new { p.Provider, p.ProviderReference })
             .HasDatabaseName("IX_Payments_Provider_ProviderReference");
 

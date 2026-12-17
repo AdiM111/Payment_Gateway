@@ -139,3 +139,42 @@ WITH MOVE N'PaymentGatewayDb_Staging' TO N'/var/opt/mssql/data/PaymentGatewayDb_
 - **`quality-gate`:** Enforces module coverage thresholds via `scripts/verify-coverage.mjs --check` and executes full Playwright Chromium browser E2E tests against an ephemeral CI SQL Server 2022 database.
 - **`docker`:** Validates `docker compose config -q`, builds API, Worker, and Frontend images, and runs Trivy `CRITICAL,HIGH` vulnerability scans on all three images.
 - **`staging-deploy`:** Gated manually behind `workflow_dispatch` (`deploy_staging=true`) and GitHub `staging` Environment approval.
+
+
+---
+
+## 7. Local Staging Environment Simulation (No Public Cloud / No Real TLS Required)
+
+[`docker-compose.staging.yml`](docker-compose.staging.yml) and [`scripts/start-local-staging.ps1`](scripts/start-local-staging.ps1) isolate Local Staging completely from Development (`PaymentGatewayDb_Dev`) and Production (`PaymentGatewayDb_Prod`), with zero public ports and zero live-money or real-email side effects.
+
+### Separation Summary
+
+| Concern | Development | Local Staging | Production Template |
+|---|---|---|---|
+| `ASPNETCORE_ENVIRONMENT` | `Development` | `Staging` | `Production` |
+| Database | `PaymentGatewayDb_Dev` | `PaymentGatewayDb_LocalStaging` (`sqlserver_staging_data`) | `PaymentGatewayDb_Prod` (external SQL) |
+| SuperAdmin Seeder (`DevSeedAdmin`) | Allowed locally via User Secrets | **Blocked** by `DevelopmentSuperAdminSeeder` + `ProductionConfigValidator` | **Blocked** |
+| Email Transport | `DevelopmentLog` | `DevelopmentLog` (offline local simulation) or SendGrid | `SendGrid` |
+| Cookies (`pg_refresh_token`, `pg_csrf_token`) | HTTP allowed (`ForceSecureCookies=false`) | HTTP local simulation via `AUTH_FORCE_SECURE_COOKIES=false`; `true` behind TLS | **Always `Secure=true`** |
+| Host Ports | API `:5085`, Vite `:5173` | Docker Nginx `127.0.0.1:3001` (or host API `:5086`, Vite `:5174`) | External TLS ingress |
+
+### Running Local Staging via Docker Compose (on Docker-Enabled Hosts)
+
+```powershell
+Copy-Item .env.staging.example .env.staging   # Replace <...> placeholders with Staging-only secrets; NEVER commit
+docker compose -f docker-compose.staging.yml --env-file .env.staging build
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d
+docker compose -f docker-compose.staging.yml --env-file .env.staging ps
+docker compose -f docker-compose.staging.yml --env-file .env.staging down   # Preserves sqlserver_staging_data volume
+```
+
+### Running Local Staging Directly on Windows (Without Docker)
+
+```powershell
+Copy-Item .env.staging.example .env.staging
+Copy-Item PaymentGateway.Frontend/.env.staging.example PaymentGateway.Frontend/.env.staging
+.\scripts\start-local-staging.ps1 -StartProcesses
+npm --prefix PaymentGateway.Frontend run dev:staging
+```
+
+Manual initial Staging SuperAdmin creation uses `POST /api/v1/admin/users/bootstrap` with temporary `ADMIN_PROVISIONING_KEY_HASH` (never a hardcoded password), followed immediately by disabling `AdminAuth__Enabled` and `AdminAuth__AllowStaticProvisioningKey`.

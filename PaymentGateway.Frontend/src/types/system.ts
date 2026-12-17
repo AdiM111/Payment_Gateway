@@ -158,9 +158,128 @@ export interface AdminWorkerHealthDto {
   failedWorkload: number;
   processedCount: number;
   oldestPendingAtUtc: string | null;
+  successfulCycles?: number;
+  failedCycles?: number;
+  lastCycleDurationMs?: number | null;
+  avgCycleDurationMs?: number | null;
 }
 
 export interface AdminWorkersHealthResponseDto {
   checkedAtUtc: string;
   workers: AdminWorkerHealthDto[];
+}
+
+export interface AdminListApplicationLogsParams {
+  pageSize?: number;
+  cursor?: string | null;
+  level?: string;
+  search?: string;
+  correlationId?: string;
+  fromUtc?: string;
+  toUtc?: string;
+  sortDirection?: 'asc' | 'desc';
+}
+
+export interface AdminApplicationLogEntryDto {
+  id: string;
+  timestampUtc: string;
+  level: string;
+  application: string;
+  environment: string;
+  correlationId: string | null;
+  category: string;
+  message: string;
+  exceptionSummary: string | null;
+}
+
+export interface AdminStatusDistributionDto {
+  status2xx: number;
+  status3xx: number;
+  status4xx: number;
+  status5xx: number;
+}
+
+export interface AdminEndpointPerformanceDto {
+  method: string;
+  routeTemplate: string;
+  requestCount: number;
+  errorCount: number;
+  slowRequestCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  maxDurationMs: number;
+}
+
+export interface AdminApiPerformanceDto {
+  collectedSinceUtc: string;
+  slowRequestThresholdMs: number;
+  totalRequests: number;
+  errorCount: number;
+  slowRequestCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  maxDurationMs: number;
+  statusDistribution: AdminStatusDistributionDto;
+  endpoints: AdminEndpointPerformanceDto[];
+}
+
+export interface AdminDependencyHealthItemDto {
+  name: string;
+  status: string;
+  durationMs: number;
+  description: string;
+}
+
+export interface AdminDetailedHealthDto {
+  overallStatus: string;
+  checkedAtUtc: string;
+  application: string;
+  environment: string;
+  dependencies: AdminDependencyHealthItemDto[];
+}
+
+export interface AdminWebhookDeliveryStatusSummaryDto {
+  pending: number;
+  retrying: number;
+  succeeded: number;
+  failedOrDeadLettered: number;
+  totalRetries: number;
+}
+
+export interface AdminProviderWebhookSummaryDto {
+  totalReceived: number;
+  processed: number;
+  duplicate: number;
+  invalidSignature: number;
+  failed: number;
+}
+
+export interface AdminOutboxStatusSummaryDto {
+  pending: number;
+  processing: number;
+  processed: number;
+  failed: number;
+  totalRetries: number;
+  oldestPendingAtUtc: string | null;
+}
+
+export interface AdminDatabaseDiagnosticsDto {
+  totalQueriesRecorded: number;
+  slowQueriesCount: number;
+  failedQueriesCount: number;
+  avgQueryDurationMs: number;
+  maxQueryDurationMs: number;
+}
+
+export interface AdminObservabilitySummaryDto {
+  generatedAtUtc: string;
+  health: AdminDetailedHealthDto;
+  apiPerformance: AdminApiPerformanceDto;
+  databaseDiagnostics: AdminDatabaseDiagnosticsDto;
+  outbox: AdminOutboxStatusSummaryDto;
+  webhookDeliveries: AdminWebhookDeliveryStatusSummaryDto;
+  providerWebhooks: AdminProviderWebhookSummaryDto;
+  workers: AdminWorkerHealthDto[];
+  recentErrorCount: number;
+  recentWarningCount: number;
 }

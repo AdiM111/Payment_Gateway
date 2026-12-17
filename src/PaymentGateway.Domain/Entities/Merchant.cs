@@ -26,6 +26,16 @@ public sealed class Merchant : AggregateRoot<Guid>
 
     public long? MaxPaymentAmountMinorUnits { get; private set; }
 
+    public string? ContactPerson { get; private set; }
+
+    public string? Email { get; private set; }
+
+    public string? Phone { get; private set; }
+
+    public string? BusinessAddress { get; private set; }
+
+    public string? BusinessType { get; private set; }
+
     public IReadOnlyCollection<string> AllowedCurrencies => _allowedCurrencies.AsReadOnly();
 
     public IReadOnlyCollection<string> AllowedReturnDomains => _allowedReturnDomains.AsReadOnly();
@@ -48,6 +58,11 @@ public sealed class Merchant : AggregateRoot<Guid>
         string name,
         IEnumerable<Currency> allowedCurrencies,
         string? defaultProvider,
+        string? contactPerson,
+        string? email,
+        string? phone,
+        string? businessAddress,
+        string? businessType,
         DateTimeOffset utcNow)
     {
         Id = id;
@@ -55,6 +70,7 @@ public sealed class Merchant : AggregateRoot<Guid>
         Name = name;
         Status = MerchantStatus.Active;
         DefaultProvider = defaultProvider;
+        ApplyBusinessProfile(contactPerson, email, phone, businessAddress, businessType);
         CreatedAtUtc = utcNow;
         _allowedCurrencies.AddRange(allowedCurrencies.Select(c => c.Code).Distinct(StringComparer.Ordinal));
     }
@@ -63,7 +79,12 @@ public sealed class Merchant : AggregateRoot<Guid>
         string name,
         IEnumerable<Currency> allowedCurrencies,
         DateTimeOffset utcNow,
-        string? defaultProvider = null)
+        string? defaultProvider = null,
+        string? contactPerson = null,
+        string? email = null,
+        string? phone = null,
+        string? businessAddress = null,
+        string? businessType = null)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -82,6 +103,11 @@ public sealed class Merchant : AggregateRoot<Guid>
             name.Trim(),
             currencies,
             string.IsNullOrWhiteSpace(defaultProvider) ? null : defaultProvider.Trim(),
+            contactPerson,
+            email,
+            phone,
+            businessAddress,
+            businessType,
             utcNow);
     }
 
@@ -124,6 +150,40 @@ public sealed class Merchant : AggregateRoot<Guid>
         _allowedCurrencies.AddRange(currencies.Select(c => c.Code).Distinct(StringComparer.Ordinal));
         UpdatedAtUtc = utcNow;
     }
+
+    public void UpdateBusinessProfile(
+        string? contactPerson,
+        string? email,
+        string? phone,
+        string? businessAddress,
+        string? businessType,
+        DateTimeOffset utcNow)
+    {
+        if (Status == MerchantStatus.Closed)
+        {
+            throw new DomainException("merchant_closed", "Closed merchants cannot be updated.");
+        }
+
+        ApplyBusinessProfile(contactPerson, email, phone, businessAddress, businessType);
+        UpdatedAtUtc = utcNow;
+    }
+
+    private void ApplyBusinessProfile(
+        string? contactPerson,
+        string? email,
+        string? phone,
+        string? businessAddress,
+        string? businessType)
+    {
+        ContactPerson = NormalizeOptional(contactPerson);
+        Email = NormalizeOptional(email)?.ToLowerInvariant();
+        Phone = NormalizeOptional(phone);
+        BusinessAddress = NormalizeOptional(businessAddress);
+        BusinessType = NormalizeOptional(businessType);
+    }
+
+    private static string? NormalizeOptional(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     public void UpdatePaymentPolicies(
         long? maxPaymentAmountMinorUnits,

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using PaymentGateway.Application.Interfaces;
 using PaymentGateway.Infrastructure.Logging;
@@ -35,6 +36,10 @@ public sealed class OutboxWorker : BackgroundService
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
                 var cycleId = Guid.NewGuid().ToString("N");
+                using var activity = OpenTelemetryRegistration.GatewayActivitySource.StartActivity("OutboxWorker.Cycle");
+                activity?.SetTag("correlation.id", cycleId);
+                var sw = Stopwatch.StartNew();
+
                 using var scope = _scopeFactory.CreateScope();
                 scope.ServiceProvider.GetRequiredService<CorrelationContext>().SetCorrelationId(cycleId);
 
@@ -44,9 +49,11 @@ public sealed class OutboxWorker : BackgroundService
                     {
                         var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
                         var processed = await processor.ProcessBatchAsync(_options.CurrentValue.BatchSize, stoppingToken);
+                        sw.Stop();
+                        activity?.SetTag("worker.processed_count", processed);
                         if (processed > 0)
                         {
-                            _logger.LogInformation("OutboxWorker processed {Count} messages.", processed);
+                            _logger.LogInformation("OutboxWorker processed {Count} messages in {DurationMs} ms.", processed, (long)sw.Elapsed.TotalMilliseconds);
                         }
 
                         await WorkerExecutionHelper.TryRecordSuccessAsync(
@@ -55,7 +62,8 @@ public sealed class OutboxWorker : BackgroundService
                             (int)interval.TotalSeconds,
                             processed,
                             _logger,
-                            stoppingToken);
+                            stoppingToken,
+                            (long)sw.Elapsed.TotalMilliseconds);
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
@@ -63,14 +71,16 @@ public sealed class OutboxWorker : BackgroundService
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogError(ex, "OutboxWorker cycle failed.");
+                        sw.Stop();
+                        _logger.LogError(ex, "OutboxWorker cycle failed after {DurationMs} ms.", (long)sw.Elapsed.TotalMilliseconds);
                         await WorkerExecutionHelper.TryRecordFailureAsync(
                             scope.ServiceProvider,
                             nameof(OutboxWorker),
                             (int)interval.TotalSeconds,
                             ex,
                             _logger,
-                            stoppingToken);
+                            stoppingToken,
+                            (long)sw.Elapsed.TotalMilliseconds);
                     }
                 }
             }

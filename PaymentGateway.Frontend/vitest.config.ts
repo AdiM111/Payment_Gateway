@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     pool: 'vmThreads',
+    maxWorkers: 2,
     setupFiles: ['./src/test/setup.ts'],
     globals: true,
     css: false,

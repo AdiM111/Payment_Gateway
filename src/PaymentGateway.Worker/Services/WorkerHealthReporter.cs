@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PaymentGateway.Application.Interfaces;
@@ -45,6 +46,7 @@ public sealed class WorkerHealthReporter : IWorkerHealthReporter
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        var sw = Stopwatch.StartNew();
         var dbConnected = await _dbContext.Database.CanConnectAsync(cancellationToken);
         if (!dbConnected)
         {
@@ -52,10 +54,12 @@ public sealed class WorkerHealthReporter : IWorkerHealthReporter
             throw new InvalidOperationException("Worker dependency health probe failed: SQL Server database unreachable.");
         }
 
+        sw.Stop();
         await _heartbeatRecorder.RecordSuccessAsync(
             "GatewayFoundationWorker",
             pollIntervalSeconds,
             processedCount: 1,
+            durationMs: (long)sw.Elapsed.TotalMilliseconds,
             cancellationToken);
 
         await WriteHealthProbeAsync(healthy: true, dbConnected: true, cancellationToken);

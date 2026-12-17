@@ -27,7 +27,13 @@ public sealed class WorkerHeartbeat
 
     public long TotalFailureCount { get; private set; }
 
+    public long SuccessfulCycleCount { get; private set; }
+
     public int ConsecutiveFailures { get; private set; }
+
+    public long? LastCycleDurationMs { get; private set; }
+
+    public long TotalDurationMs { get; private set; }
 
     public DateTimeOffset UpdatedAtUtc { get; private set; }
 
@@ -59,7 +65,11 @@ public sealed class WorkerHeartbeat
         return new WorkerHeartbeat(workerName.Trim(), pollIntervalSeconds, utcNow);
     }
 
-    public void RecordCycleSuccess(int pollIntervalSeconds, int processedCount, DateTimeOffset utcNow)
+    public void RecordCycleSuccess(
+        int pollIntervalSeconds,
+        int processedCount,
+        DateTimeOffset utcNow,
+        long? durationMs = null)
     {
         PollIntervalSeconds = Math.Max(1, pollIntervalSeconds);
         LastExecutionAtUtc = utcNow;
@@ -67,12 +77,22 @@ public sealed class WorkerHeartbeat
         LastErrorSummary = null;
         LastBatchProcessedCount = Math.Max(0, processedCount);
         TotalProcessedCount += Math.Max(0, processedCount);
+        SuccessfulCycleCount++;
         ConsecutiveFailures = 0;
+        if (durationMs.HasValue && durationMs.Value >= 0)
+        {
+            LastCycleDurationMs = durationMs.Value;
+            TotalDurationMs += durationMs.Value;
+        }
         Status = "Healthy";
         UpdatedAtUtc = utcNow;
     }
 
-    public void RecordCycleFailure(int pollIntervalSeconds, string sanitizedError, DateTimeOffset utcNow)
+    public void RecordCycleFailure(
+        int pollIntervalSeconds,
+        string sanitizedError,
+        DateTimeOffset utcNow,
+        long? durationMs = null)
     {
         PollIntervalSeconds = Math.Max(1, pollIntervalSeconds);
         LastExecutionAtUtc = utcNow;
@@ -83,6 +103,11 @@ public sealed class WorkerHeartbeat
         LastBatchProcessedCount = 0;
         TotalFailureCount++;
         ConsecutiveFailures++;
+        if (durationMs.HasValue && durationMs.Value >= 0)
+        {
+            LastCycleDurationMs = durationMs.Value;
+            TotalDurationMs += durationMs.Value;
+        }
         Status = ConsecutiveFailures >= 3 ? "Unhealthy" : "Degraded";
         UpdatedAtUtc = utcNow;
     }

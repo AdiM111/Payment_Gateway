@@ -8,7 +8,6 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingSpinner,
-  MissingApiNotice,
   PageHeader,
   StatusBadge,
 } from '../../components/common';
@@ -17,7 +16,12 @@ import { useToast } from '../../contexts/ToastContext';
 import { isRequestCanceled } from '../../services/api/apiErrorHandler';
 import { merchantService } from '../../services/merchantService';
 import { paymentService } from '../../services/paymentService';
-import type { MerchantDto, PaymentDto } from '../../types/gateway';
+import type {
+  AdminMerchantPaymentSummaryDto,
+  AdminPaymentSummaryDto,
+  MerchantDto,
+  PaymentDto,
+} from '../../types/gateway';
 import { computeDashboardSummary } from '../../utils/dashboardAnalytics';
 import {
   formatMinorUnits,
@@ -27,7 +31,7 @@ import {
 
 export function MerchantDetailsPage() {
   const { merchantId } = useParams<{ merchantId: string }>();
-  const { isMerchant, merchantProfile, hasScope } = useAuth();
+  const { isAdmin, isMerchant, merchantProfile, hasScope } = useAuth();
   const { notify } = useToast();
 
   const [merchant, setMerchant] = useState<MerchantDto | null>(null);
@@ -36,6 +40,8 @@ export function MerchantDetailsPage() {
   const [confirmAction, setConfirmAction] = useState<'activate' | 'deactivate' | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
+  const [adminSummary, setAdminSummary] = useState<AdminMerchantPaymentSummaryDto | null>(null);
+  const [adminRecentPayments, setAdminRecentPayments] = useState<AdminPaymentSummaryDto[]>([]);
   const [merchantPayments, setMerchantPayments] = useState<PaymentDto[]>([]);
   const [paymentsHasMore, setPaymentsHasMore] = useState(false);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
@@ -72,30 +78,48 @@ export function MerchantDetailsPage() {
   }, [loadMerchant]);
 
   useEffect(() => {
-    if (!canQueryScopedPayments) {
+    if (!merchantId) return;
+    const controller = new AbortController();
+
+    if (isAdmin) {
+      setPaymentsLoading(true);
+      Promise.all([
+        merchantService.getMerchantPaymentSummary(merchantId, undefined, controller.signal),
+        paymentService.listAdminPayments({ merchantId, pageSize: 10 }, controller.signal),
+      ])
+        .then(([summaryDto, paymentsPage]) => {
+          setAdminSummary(summaryDto);
+          setAdminRecentPayments(paymentsPage.items);
+        })
+        .catch(() => {
+          setAdminSummary(null);
+          setAdminRecentPayments([]);
+        })
+        .finally(() => setPaymentsLoading(false));
+    } else if (canQueryScopedPayments) {
+      setPaymentsLoading(true);
+      paymentService
+        .listPayments({ pageSize: 100 }, controller.signal)
+        .then((res) => {
+          setMerchantPayments(res.items);
+          setPaymentsHasMore(res.hasMore);
+        })
+        .catch(() => {
+          setMerchantPayments([]);
+        })
+        .finally(() => setPaymentsLoading(false));
+    } else {
+      setAdminSummary(null);
+      setAdminRecentPayments([]);
       setMerchantPayments([]);
-      return;
     }
 
-    const controller = new AbortController();
-    setPaymentsLoading(true);
-    paymentService
-      .listPayments({ pageSize: 100 }, controller.signal)
-      .then((res) => {
-        setMerchantPayments(res.items);
-        setPaymentsHasMore(res.hasMore);
-      })
-      .catch(() => {
-        // Non-fatal; cross-merchant notice remains visible
-      })
-      .finally(() => setPaymentsLoading(false));
-
     return () => controller.abort();
-  }, [canQueryScopedPayments]);
+  }, [merchantId, isAdmin, canQueryScopedPayments]);
 
-  const paymentSummary = useMemo(
+  const merchantScopedSummary = useMemo(
     () =>
-      canQueryScopedPayments
+      !isAdmin && canQueryScopedPayments
         ? computeDashboardSummary(
             merchant ? [merchant] : null,
             false,
@@ -103,7 +127,7 @@ export function MerchantDetailsPage() {
             paymentsHasMore,
           )
         : null,
-    [canQueryScopedPayments, merchant, merchantPayments, paymentsHasMore],
+    [isAdmin, canQueryScopedPayments, merchant, merchantPayments, paymentsHasMore],
   );
 
   const handleToggleStatus = async () => {
@@ -210,6 +234,26 @@ export function MerchantDetailsPage() {
                   </dd>
                 </div>
                 <div>
+                  <dt className="text-muted">Business Type</dt>
+                  <dd>{merchant.businessType ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Contact Person</dt>
+                  <dd>{merchant.contactPerson ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Contact Email</dt>
+                  <dd>{merchant.email ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Phone</dt>
+                  <dd className="mono">{merchant.phone ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Business Address</dt>
+                  <dd>{merchant.businessAddress ?? '—'}</dd>
+                </div>
+                <div>
                   <dt className="text-muted">Allowed Currencies</dt>
                   <dd className="mono">{merchant.allowedCurrencies.join(', ')}</dd>
                 </div>
@@ -247,51 +291,161 @@ export function MerchantDetailsPage() {
               </dl>
             </Card>
 
-            {!canQueryScopedPayments ? (
-              <MissingApiNotice
-                title="Per-merchant payment summary & contact metadata unavailable via Admin API"
-                description="Admin endpoints do not expose cross-merchant payment summaries, transaction lists, or contact metadata (Email/Phone/Address). Authenticate concurrently with a Merchant API Key belonging to this merchant to inspect its bounded payment metrics."
-                missingEndpoints={[
-                  'GET /api/v1/admin/merchants/{id}/payments/summary',
-                  'GET /api/v1/admin/merchants/{id}/payments',
-                ]}
-              />
-            ) : paymentsLoading ? (
+            {paymentsLoading ? (
               <Card title="Merchant Payment Summary">
                 <LoadingSpinner label="Loading merchant payments..." />
               </Card>
+            ) : isAdmin && adminSummary ? (
+              <>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <div className="kpi-card-header">
+                      <span className="kpi-label">Total Payments</span>
+                    </div>
+                    <div className="kpi-value">{adminSummary.totalPayments}</div>
+                    <div className="kpi-sublabel">Server-side lifetime count</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-card-header">
+                      <span className="kpi-label">Successful Payments</span>
+                    </div>
+                    <div className="kpi-value" style={{ color: 'var(--success-text)' }}>
+                      {adminSummary.successfulPayments}
+                    </div>
+                    <div className="kpi-sublabel">
+                      Success rate:{' '}
+                      {adminSummary.paymentSuccessRate !== null
+                        ? `${adminSummary.paymentSuccessRate}%`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-card-header">
+                      <span className="kpi-label">Failed Payments</span>
+                    </div>
+                    <div className="kpi-value" style={{ color: 'var(--danger-text)' }}>
+                      {adminSummary.failedPayments}
+                    </div>
+                    <div className="kpi-sublabel">
+                      Pending: {adminSummary.pendingPayments} · Cancelled:{' '}
+                      {adminSummary.cancelledPayments}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-card-header">
+                      <span className="kpi-label">Captured Volume</span>
+                    </div>
+                    <div className="kpi-value mono">
+                      {adminSummary.volumeByCurrency.length > 0
+                        ? adminSummary.volumeByCurrency
+                            .map((v) => formatMinorUnits(v.capturedMinorUnits, v.currency))
+                            .join(' · ')
+                        : '0.00'}
+                    </div>
+                    <div className="kpi-sublabel">
+                      {adminSummary.lastPaymentAtUtc
+                        ? `Last payment: ${formatUtcTimestamp(adminSummary.lastPaymentAtUtc)}`
+                        : 'No payments recorded'}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-card-header">
+                      <span className="kpi-label">Total Refunds</span>
+                    </div>
+                    <div className="kpi-value">{adminSummary.totalRefunds}</div>
+                    <div className="kpi-sublabel">
+                      {adminSummary.refundsByCurrency.length > 0
+                        ? adminSummary.refundsByCurrency
+                            .map((r) => formatMinorUnits(r.succeededMinorUnits, r.currency))
+                            .join(' · ') + ' refunded'
+                        : '0.00 refunded'}
+                    </div>
+                  </div>
+                </div>
+
+                <Card title="Recent Merchant Transactions">
+                  {adminRecentPayments.length === 0 ? (
+                    <EmptyState
+                      title="No transactions recorded"
+                      description="No payments have been created for this merchant yet."
+                      badgeText="Empty"
+                    />
+                  ) : (
+                    <DataTableShell
+                      columns={['Payment ID', 'Amount', 'Status', 'Provider', 'Created (UTC)']}
+                    >
+                      {adminRecentPayments.map((p) => (
+                        <tr key={p.publicId}>
+                          <td className="mono">
+                            <Link to={`/admin/payments/${p.publicId}`}>{p.publicId}</Link>
+                          </td>
+                          <td className="mono">{formatMinorUnits(p.amount, p.currency)}</td>
+                          <td>
+                            <StatusBadge
+                              label={p.status}
+                              variant={getStatusBadgeVariant(p.status)}
+                            />
+                          </td>
+                          <td>{p.provider}</td>
+                          <td>{formatUtcTimestamp(p.createdAtUtc)}</td>
+                        </tr>
+                      ))}
+                    </DataTableShell>
+                  )}
+                </Card>
+              </>
             ) : (
-              paymentSummary && (
+              merchantScopedSummary && (
                 <>
                   <div className="kpi-grid">
-                    <Card title="Total Payments">
-                      <div className="metric-value">
-                        {paymentSummary.totalPayments}
-                        {paymentSummary.paymentsHasMore ? '+' : ''}
+                    <div className="kpi-card">
+                      <div className="kpi-card-header">
+                        <span className="kpi-label">Total Payments</span>
                       </div>
-                    </Card>
-                    <Card title="Successful Payments">
-                      <div className="metric-value" style={{ color: 'var(--success-text)' }}>
-                        {paymentSummary.successfulPayments}
+                      <div className="kpi-value">
+                        {merchantScopedSummary.totalPayments}
+                        {merchantScopedSummary.paymentsHasMore ? '+' : ''}
                       </div>
-                    </Card>
-                    <Card title="Failed Payments">
-                      <div className="metric-value" style={{ color: 'var(--danger-text)' }}>
-                        {paymentSummary.failedPayments}
+                      <div className="kpi-sublabel">Merchant-scoped total</div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-card-header">
+                        <span className="kpi-label">Successful Payments</span>
                       </div>
-                    </Card>
-                    <Card title="Total Payment Volume">
-                      <div className="metric-value mono" style={{ fontSize: '1.1rem' }}>
-                        {paymentSummary.volumeByCurrency.length > 0
-                          ? paymentSummary.volumeByCurrency
+                      <div className="kpi-value" style={{ color: 'var(--success-text)' }}>
+                        {merchantScopedSummary.successfulPayments}
+                      </div>
+                      <div className="kpi-sublabel">Authorized / Captured / Refunded</div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-card-header">
+                        <span className="kpi-label">Failed Payments</span>
+                      </div>
+                      <div className="kpi-value" style={{ color: 'var(--danger-text)' }}>
+                        {merchantScopedSummary.failedPayments}
+                      </div>
+                      <div className="kpi-sublabel">Terminal status = Failed</div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-card-header">
+                        <span className="kpi-label">Total Payment Volume</span>
+                      </div>
+                      <div className="kpi-value mono">
+                        {merchantScopedSummary.volumeByCurrency.length > 0
+                          ? merchantScopedSummary.volumeByCurrency
                               .map((v) => v.formattedCaptured)
                               .join(' · ')
                           : '0.00'}
                       </div>
-                    </Card>
-                    <Card title="Refunded Payments">
-                      <div className="metric-value">{paymentSummary.refundedPaymentsCount}</div>
-                    </Card>
+                      <div className="kpi-sublabel">Captured gross volume</div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-card-header">
+                        <span className="kpi-label">Refunded Payments</span>
+                      </div>
+                      <div className="kpi-value">{merchantScopedSummary.refundedPaymentsCount}</div>
+                      <div className="kpi-sublabel">Payments with refunds</div>
+                    </div>
                   </div>
 
                   <Card title="Recent Merchant Transactions">

@@ -1,0 +1,256 @@
+# Dedicated Local Staging Docker Compose Simulation.
+# - Separate Compose namespace (`paymentgateway-local-staging`) and dedicated named volumes (`sqlserver_staging_data`, `sqlserver_staging_backup`).
+# - Completely isolated from Development databases and Production resources; NEVER exposes SQL Server publicly.
+# - Binds Nginx ingress strictly to 127.0.0.1:${STAGING_FRONTEND_PORT:-3001}:8080.
+# - Use: `docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build`
+# - Stop safely WITHOUT deleting volumes: `docker compose -f docker-compose.staging.yml --env-file .env.staging down`
+
+name: paymentgateway-local-staging
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: pg-localstaging-sqlserver
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env.staging}"
+      MSSQL_PID: "${MSSQL_PID:-Developer}"
+    expose:
+      - "1433"
+    volumes:
+      - sqlserver_staging_data:/var/opt/mssql
+      - sqlserver_staging_backup:/var/opt/mssql/backup
+    networks:
+      - gateway-staging-db
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 2048M
+        reservations:
+          memory: 1024M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+  migrator:
+    build:
+      context: .
+      dockerfile: src/PaymentGateway.API/Dockerfile
+    container_name: pg-localstaging-migrator
+    restart: "no"
+    command: ["--migrate-only"]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Staging"
+      ConnectionStrings__Payments: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-PaymentGatewayDb_LocalStaging};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=${SQL_TRUST_SERVER_CERT:-True};Encrypt=True;"
+    networks:
+      - gateway-staging-db
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: .
+      dockerfile: src/PaymentGateway.API/Dockerfile
+    container_name: pg-localstaging-api
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Staging"
+      ConnectionStrings__Payments: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-PaymentGatewayDb_LocalStaging};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=${SQL_TRUST_SERVER_CERT:-True};Encrypt=True;"
+      Jwt__SigningKey: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env.staging (32+ bytes)}"
+      Jwt__Issuer: "${JWT_ISSUER:-PaymentGateway.API}"
+      Jwt__Audience: "${JWT_AUDIENCE:-PaymentGateway.AdminConsole}"
+      Security__MerchantCredentialPepper: "${MERCHANT_CREDENTIAL_PEPPER:?Set MERCHANT_CREDENTIAL_PEPPER in .env.staging}"
+      Security__WebhookSecretEncryptionKey: "${WEBHOOK_SECRET_ENCRYPTION_KEY:?Set 32-byte base64 key in .env.staging}"
+      Security__MfaEncryptionKey: "${MFA_ENCRYPTION_KEY:?Set distinct 32-byte base64 MFA key in .env.staging}"
+      Email__Provider: "${EMAIL_PROVIDER:-DevelopmentLog}"
+      Email__SenderEmail: "${EMAIL_SENDER_EMAIL:-security@staging.localhost}"
+      Email__PublicBaseUrl: "${EMAIL_PUBLIC_BASE_URL:-http://localhost:3001}"
+      Email__SendGrid__ApiKey: "${EMAIL_SENDGRID_API_KEY:-}"
+      Mfa__EnforceStrictAccess: "${MFA_ENFORCE_STRICT_ACCESS:-true}"
+      Cors__AllowedOrigins__0: "${CORS_ALLOWED_ORIGIN:-http://localhost:3001}"
+      AuthCookies__ForceSecureCookies: "${AUTH_FORCE_SECURE_COOKIES:-false}"
+      ReverseProxy__TrustProxyHeaders: "true"
+      ReverseProxy__EnableHttpsRedirection: "false"
+      Swagger__Enabled: "${SWAGGER_ENABLED:-false}"
+      AdminAuth__Enabled: "${ADMIN_AUTH_ENABLED:-false}"
+      AdminAuth__AllowStaticProvisioningKey: "${ALLOW_STATIC_PROVISIONING_KEY:-false}"
+      AdminAuth__RequireMfaInProduction: "${ADMIN_REQUIRE_MFA:-true}"
+      AdminAuth__ProvisioningKeyHash: "${ADMIN_PROVISIONING_KEY_HASH:-}"
+      DevSeedAdmin__Enabled: "false"
+      Providers__Mock__WebhookSecret: "${MOCK_WEBHOOK_SECRET:-}"
+      Providers__Razorpay__Enabled: "${RAZORPAY_ENABLED:-false}"
+      Providers__Razorpay__Mode: "Sandbox"
+      Providers__Razorpay__KeyId: "${RAZORPAY_KEY_ID:-}"
+      Providers__Razorpay__KeySecret: "${RAZORPAY_KEY_SECRET:-}"
+      Providers__Razorpay__WebhookSecret: "${RAZORPAY_WEBHOOK_SECRET:-}"
+    expose:
+      - "8080"
+    networks:
+      - gateway-staging-db
+      - gateway-staging-app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  worker:
+    build:
+      context: .
+      dockerfile: src/PaymentGateway.Worker/Dockerfile
+    container_name: pg-localstaging-worker
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      DOTNET_ENVIRONMENT: "Staging"
+      ConnectionStrings__Payments: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-PaymentGatewayDb_LocalStaging};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=${SQL_TRUST_SERVER_CERT:-True};Encrypt=True;"
+      Security__WebhookSecretEncryptionKey: "${WEBHOOK_SECRET_ENCRYPTION_KEY:?Set 32-byte base64 key in .env.staging}"
+      Webhooks__Outbound__RequireHttps: "${WEBHOOKS_REQUIRE_HTTPS:-false}"
+      Providers__Razorpay__Enabled: "${RAZORPAY_ENABLED:-false}"
+      Providers__Razorpay__Mode: "Sandbox"
+      Providers__Razorpay__KeyId: "${RAZORPAY_KEY_ID:-}"
+      Providers__Razorpay__KeySecret: "${RAZORPAY_KEY_SECRET:-}"
+      Providers__Razorpay__WebhookSecret: "${RAZORPAY_WEBHOOK_SECRET:-}"
+    networks:
+      - gateway-staging-db
+      - gateway-staging-app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "sh", "-c", "grep -qa PaymentGateway.Worker.dll /proc/1/cmdline && find /tmp/pg-worker-health.json -type f -mmin -2 | grep -q . && grep -q '\"healthy\":true' /tmp/pg-worker-health.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: PaymentGateway.Frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ""
+        VITE_APP_ENV: "local-staging"
+    container_name: pg-localstaging-frontend
+    restart: unless-stopped
+    stop_grace_period: 15s
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STAGING_FRONTEND_PORT:-3001}:8080"
+    networks:
+      - gateway-staging-app
+      - gateway-staging-edge
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m
+      - /var/run:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  gateway-staging-db:
+    driver: bridge
+    internal: true
+  gateway-staging-app:
+    driver: bridge
+  gateway-staging-edge:
+    driver: bridge
+
+volumes:
+  sqlserver_staging_data:
+  sqlserver_staging_backup:

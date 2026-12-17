@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using PaymentGateway.API.Configurations;
@@ -49,6 +50,7 @@ public sealed class PaymentsController : ControllerBase
     [HttpPost]
     [Authorize(Policy = AuthConstants.Policies.PaymentsWrite)]
     [EnableRateLimiting(RateLimitPolicies.PaymentCreate)]
+    [RequestTimeout("payment-mutation")]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
@@ -117,6 +119,7 @@ public sealed class PaymentsController : ControllerBase
     [HttpPost("{paymentId}/authorize")]
     [Authorize(Policy = AuthConstants.Policies.PaymentsWrite)]
     [EnableRateLimiting(RateLimitPolicies.PaymentCreate)]
+    [RequestTimeout("payment-mutation")]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -143,6 +146,7 @@ public sealed class PaymentsController : ControllerBase
     [HttpPost("{paymentId}/verify")]
     [Authorize(Policy = AuthConstants.Policies.PaymentsWrite)]
     [EnableRateLimiting(RateLimitPolicies.PaymentCreate)]
+    [RequestTimeout("payment-mutation")]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
@@ -172,6 +176,7 @@ public sealed class PaymentsController : ControllerBase
     [HttpPost("{paymentId}/capture")]
     [Authorize(Policy = AuthConstants.Policies.PaymentsWrite)]
     [EnableRateLimiting(RateLimitPolicies.PaymentCreate)]
+    [RequestTimeout("payment-mutation")]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -199,6 +204,7 @@ public sealed class PaymentsController : ControllerBase
     /// </summary>
     [HttpPost("{paymentId}/cancel")]
     [Authorize(Policy = AuthConstants.Policies.PaymentsWrite)]
+    [RequestTimeout("payment-mutation")]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

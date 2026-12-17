@@ -296,46 +296,49 @@ public sealed class PaymentService : IPaymentService
             return HandleExistingIdempotencyClaim(claim);
         }
 
-        var now = _clock.UtcNow;
-        var attemptNumber = payment.Attempts.Count + 1;
-        var attempt = payment.RecordAttempt(
-            PaymentOperationType.Authorize,
-            $"{payment.PublicId}:authorize:{attemptNumber}",
-            now);
-
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
+        var claimedRecordId = claim.RecordId;
         var provider = _providerResolver.Resolve(payment.Provider);
+
+        var (reservedPayment, attempt) = await ReservePaymentOperationAsync(
+            payment.Id,
+            PaymentOperationType.Authorize,
+            "authorize",
+            claimedRecordId,
+            locked => !Payment.CanTransition(locked.Status, PaymentStatus.Authorized)
+                ? new InvalidPaymentStateTransitionException(locked.Status, PaymentStatus.Authorized)
+                : null,
+            cancellationToken);
+
         var providerResult = await ExecuteSafelyAsync(
-            payment.Provider,
-            payment.PublicId,
+            reservedPayment.Provider,
+            reservedPayment.PublicId,
             () => provider.AuthorizePaymentAsync(
                 new ProviderAuthorizePaymentRequest(
-                    payment.PublicId,
-                    payment.ProviderReference,
-                    payment.Amount.MinorUnits,
-                    payment.Amount.Currency.Code,
+                    reservedPayment.PublicId,
+                    reservedPayment.ProviderReference,
+                    reservedPayment.Amount.MinorUnits,
+                    reservedPayment.Amount.Currency.Code,
                     attempt.ProviderIdempotencyKey,
-                    payment.MerchantReference),
+                    reservedPayment.MerchantReference),
                 cancellationToken),
             cancellationToken);
 
         var completedAt = _clock.UtcNow;
-        var httpStatus = ApplyAuthorizeOutcome(payment, attempt, providerResult, completedAt);
+        var httpStatus = ApplyAuthorizeOutcome(reservedPayment, attempt, providerResult, completedAt);
 
         EnqueueOutboxAndAudit(
-            payment,
+            reservedPayment,
             merchantPublicId,
-            $"payment.{payment.Status.ToString().ToLowerInvariant()}",
+            $"payment.{reservedPayment.Status.ToString().ToLowerInvariant()}",
             "payment.authorized",
             providerResult,
             completedAt);
 
-        var dto = ToDto(payment, providerResult.IsSimulated);
+        var dto = ToDto(reservedPayment, providerResult.IsSimulated);
         await _idempotencyService.StageCompletionAsync(
-            claim.RecordId,
+            claimedRecordId,
             httpStatus,
-            payment.PublicId,
+            reservedPayment.PublicId,
             JsonSerializer.Serialize(dto, JsonOptions),
             cancellationToken);
 
@@ -377,35 +380,26 @@ public sealed class PaymentService : IPaymentService
             return HandleExistingIdempotencyClaim(claim);
         }
 
-        if (payment.Status is PaymentStatus.Failed or PaymentStatus.Cancelled or PaymentStatus.Refunded or PaymentStatus.PartiallyRefunded)
-        {
-            await _idempotencyService.FailAsync(
-                claim.RecordId,
-                422,
-                "{\"errorCode\":\"invalid_payment_state_transition\"}",
-                cancellationToken);
-            throw new InvalidPaymentStateTransitionException(payment.Status, PaymentStatus.Authorized);
-        }
-
         var provider = _providerResolver.Resolve(payment.Provider);
-        var expectedOrderId = payment.ProviderOrderId ?? payment.ProviderReference;
-        var now = _clock.UtcNow;
-        var attemptNumber = payment.Attempts.Count + 1;
-        var attempt = payment.RecordAttempt(
+        var (reservedPayment, attempt) = await ReservePaymentOperationAsync(
+            payment.Id,
             PaymentOperationType.Verify,
-            $"{payment.PublicId}:verify:{attemptNumber}",
-            now);
+            "verify",
+            claim.RecordId,
+            locked => locked.Status is PaymentStatus.Failed or PaymentStatus.Cancelled or PaymentStatus.Refunded or PaymentStatus.PartiallyRefunded
+                ? new InvalidPaymentStateTransitionException(locked.Status, PaymentStatus.Authorized)
+                : null,
+            cancellationToken);
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
+        var expectedOrderId = reservedPayment.ProviderOrderId ?? reservedPayment.ProviderReference;
         var providerResult = await ExecuteSafelyAsync(
-            payment.Provider,
-            payment.PublicId,
+            reservedPayment.Provider,
+            reservedPayment.PublicId,
             () => provider.VerifyPaymentAsync(
                 new ProviderVerifyPaymentRequest(
-                    payment.PublicId,
-                    payment.Amount.MinorUnits,
-                    payment.Amount.Currency.Code,
+                    reservedPayment.PublicId,
+                    reservedPayment.Amount.MinorUnits,
+                    reservedPayment.Amount.Currency.Code,
                     expectedOrderId,
                     request.ProviderOrderId.Trim(),
                     request.ProviderPaymentId.Trim(),
@@ -423,10 +417,10 @@ public sealed class PaymentService : IPaymentService
                 actor: $"merchant:{merchantPublicId}",
                 action: "payment.verification_rejected",
                 resourceType: "Payment",
-                resourceId: payment.PublicId,
+                resourceId: reservedPayment.PublicId,
                 outcome: "rejected",
                 utcNow: completedAt,
-                merchantId: payment.MerchantId,
+                merchantId: reservedPayment.MerchantId,
                 correlationId: _correlationContext.CorrelationId,
                 details: $"Code={providerResult.FailureCode}"));
 
@@ -446,24 +440,24 @@ public sealed class PaymentService : IPaymentService
 
         if (!string.IsNullOrWhiteSpace(providerResult.ProviderOrderId))
         {
-            payment.AssignProviderOrderId(providerResult.ProviderOrderId);
+            reservedPayment.AssignProviderOrderId(providerResult.ProviderOrderId);
         }
 
-        var httpStatus = ApplyVerifyOutcome(payment, attempt, providerResult, completedAt);
+        var httpStatus = ApplyVerifyOutcome(reservedPayment, attempt, providerResult, completedAt);
 
         EnqueueOutboxAndAudit(
-            payment,
+            reservedPayment,
             merchantPublicId,
-            $"payment.{payment.Status.ToString().ToLowerInvariant()}",
+            $"payment.{reservedPayment.Status.ToString().ToLowerInvariant()}",
             "payment.verified",
             providerResult,
             completedAt);
 
-        var dto = ToDto(payment, providerResult.IsSimulated);
+        var dto = ToDto(reservedPayment, providerResult.IsSimulated);
         await _idempotencyService.StageCompletionAsync(
             claim.RecordId,
             httpStatus,
-            payment.PublicId,
+            reservedPayment.PublicId,
             JsonSerializer.Serialize(dto, JsonOptions),
             cancellationToken);
 
@@ -502,70 +496,67 @@ public sealed class PaymentService : IPaymentService
             return HandleExistingIdempotencyClaim(claim);
         }
 
-        if (payment.Status != PaymentStatus.Authorized)
-        {
-            var errJson = JsonSerializer.Serialize(
-                new { errorCode = "invalid_payment_state_transition", status = payment.Status.ToString() },
-                JsonOptions);
-            await _idempotencyService.FailAsync(claim.RecordId, 422, errJson, cancellationToken);
-            throw new InvalidPaymentStateTransitionException(payment.Status, PaymentStatus.Captured);
-        }
-
-        if (captureAmount <= 0 || captureAmount > payment.Amount.MinorUnits)
-        {
-            await _idempotencyService.FailAsync(claim.RecordId, 422, "{\"errorCode\":\"invalid_capture_amount\"}", cancellationToken);
-            throw new DomainException(
-                "invalid_capture_amount",
-                $"Capture amount ({captureAmount}) must be between 1 and {payment.Amount.MinorUnits} minor units.");
-        }
-
         var provider = _providerResolver.Resolve(payment.Provider);
-        if (captureAmount < payment.Amount.MinorUnits && !provider.SupportsPartialCapture)
-        {
-            await _idempotencyService.FailAsync(claim.RecordId, 422, "{\"errorCode\":\"partial_capture_not_supported\"}", cancellationToken);
-            throw new DomainException(
-                "partial_capture_not_supported",
-                $"Provider '{provider.ProviderName}' does not support partial capture.");
-        }
 
-        var now = _clock.UtcNow;
-        var attemptNumber = payment.Attempts.Count + 1;
-        var attempt = payment.RecordAttempt(
+        var (reservedPayment, attempt) = await ReservePaymentOperationAsync(
+            payment.Id,
             PaymentOperationType.Capture,
-            $"{payment.PublicId}:capture:{attemptNumber}",
-            now);
+            "capture",
+            claim.RecordId,
+            locked =>
+            {
+                if (locked.Status != PaymentStatus.Authorized)
+                {
+                    return new InvalidPaymentStateTransitionException(locked.Status, PaymentStatus.Captured);
+                }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+                if (captureAmount <= 0 || captureAmount > locked.Amount.MinorUnits)
+                {
+                    return new DomainException(
+                        "invalid_capture_amount",
+                        $"Capture amount ({captureAmount}) must be between 1 and {locked.Amount.MinorUnits} minor units.");
+                }
+
+                if (captureAmount < locked.Amount.MinorUnits && !provider.SupportsPartialCapture)
+                {
+                    return new DomainException(
+                        "partial_capture_not_supported",
+                        $"Provider '{provider.ProviderName}' does not support partial capture.");
+                }
+
+                return null;
+            },
+            cancellationToken);
 
         var providerResult = await ExecuteSafelyAsync(
-            payment.Provider,
-            payment.PublicId,
+            reservedPayment.Provider,
+            reservedPayment.PublicId,
             () => provider.CapturePaymentAsync(
                 new ProviderCapturePaymentRequest(
-                    payment.PublicId,
-                    payment.ProviderReference,
+                    reservedPayment.PublicId,
+                    reservedPayment.ProviderReference,
                     captureAmount,
-                    payment.Amount.Currency.Code,
+                    reservedPayment.Amount.Currency.Code,
                     attempt.ProviderIdempotencyKey),
                 cancellationToken),
             cancellationToken);
 
         var completedAt = _clock.UtcNow;
-        var httpStatus = ApplyCaptureOutcome(payment, attempt, captureAmount, providerResult, completedAt);
+        var httpStatus = ApplyCaptureOutcome(reservedPayment, attempt, captureAmount, providerResult, completedAt);
 
         EnqueueOutboxAndAudit(
-            payment,
+            reservedPayment,
             merchantPublicId,
-            $"payment.{payment.Status.ToString().ToLowerInvariant()}",
+            $"payment.{reservedPayment.Status.ToString().ToLowerInvariant()}",
             "payment.captured",
             providerResult,
             completedAt);
 
-        var dto = ToDto(payment, providerResult.IsSimulated);
+        var dto = ToDto(reservedPayment, providerResult.IsSimulated);
         await _idempotencyService.StageCompletionAsync(
             claim.RecordId,
             httpStatus,
-            payment.PublicId,
+            reservedPayment.PublicId,
             JsonSerializer.Serialize(dto, JsonOptions),
             cancellationToken);
 
@@ -606,60 +597,47 @@ public sealed class PaymentService : IPaymentService
             claimedRecordId = claim.RecordId;
         }
 
-        if (!Payment.CanTransition(payment.Status, PaymentStatus.Cancelled))
-        {
-            if (claimedRecordId.HasValue)
-            {
-                await _idempotencyService.FailAsync(
-                    claimedRecordId.Value,
-                    422,
-                    "{\"errorCode\":\"invalid_payment_state_transition\"}",
-                    cancellationToken);
-            }
-
-            throw new InvalidPaymentStateTransitionException(payment.Status, PaymentStatus.Cancelled);
-        }
-
-        var now = _clock.UtcNow;
-        var attemptNumber = payment.Attempts.Count + 1;
-        var attempt = payment.RecordAttempt(
+        var (reservedPayment, attempt) = await ReservePaymentOperationAsync(
+            payment.Id,
             PaymentOperationType.Cancel,
-            $"{payment.PublicId}:cancel:{attemptNumber}",
-            now);
+            "cancel",
+            claimedRecordId,
+            locked => !Payment.CanTransition(locked.Status, PaymentStatus.Cancelled)
+                ? new InvalidPaymentStateTransitionException(locked.Status, PaymentStatus.Cancelled)
+                : null,
+            cancellationToken);
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
-        var provider = _providerResolver.Resolve(payment.Provider);
+        var provider = _providerResolver.Resolve(reservedPayment.Provider);
         var providerResult = await ExecuteSafelyAsync(
-            payment.Provider,
-            payment.PublicId,
+            reservedPayment.Provider,
+            reservedPayment.PublicId,
             () => provider.CancelPaymentAsync(
                 new ProviderCancelPaymentRequest(
-                    payment.PublicId,
-                    payment.ProviderReference,
+                    reservedPayment.PublicId,
+                    reservedPayment.ProviderReference,
                     attempt.ProviderIdempotencyKey,
                     request?.Reason),
                 cancellationToken),
             cancellationToken);
 
         var completedAt = _clock.UtcNow;
-        var httpStatus = ApplyCancelOutcome(payment, attempt, providerResult, completedAt);
+        var httpStatus = ApplyCancelOutcome(reservedPayment, attempt, providerResult, completedAt);
 
         EnqueueOutboxAndAudit(
-            payment,
+            reservedPayment,
             merchantPublicId,
-            $"payment.{payment.Status.ToString().ToLowerInvariant()}",
+            $"payment.{reservedPayment.Status.ToString().ToLowerInvariant()}",
             "payment.cancelled",
             providerResult,
             completedAt);
 
-        var dto = ToDto(payment, providerResult.IsSimulated);
+        var dto = ToDto(reservedPayment, providerResult.IsSimulated);
         if (claimedRecordId.HasValue)
         {
             await _idempotencyService.StageCompletionAsync(
                 claimedRecordId.Value,
                 httpStatus,
-                payment.PublicId,
+                reservedPayment.PublicId,
                 JsonSerializer.Serialize(dto, JsonOptions),
                 cancellationToken);
         }
@@ -745,6 +723,84 @@ public sealed class PaymentService : IPaymentService
             pageSize,
             nextCursor,
             hasMore);
+    }
+
+    private async Task<(Payment Payment, PaymentAttempt Attempt)> ReservePaymentOperationAsync(
+        Guid paymentId,
+        PaymentOperationType operationType,
+        string operationKeySuffix,
+        Guid? claimedRecordId,
+        Func<Payment, Exception?> validateLockedPayment,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var strategy = _dbContext.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                await using var tx = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+                // Briefly serialize concurrent mutations on this payment row; lock is released before PSP I/O.
+                await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM Payments WITH (UPDLOCK, ROWLOCK) WHERE Id = {paymentId}",
+                    cancellationToken);
+
+                var locked = await _dbContext.Payments
+                    .Include(p => p.Attempts)
+                    .FirstAsync(p => p.Id == paymentId, cancellationToken);
+
+                var validationFailure = validateLockedPayment(locked);
+                if (validationFailure is not null)
+                {
+                    throw validationFailure;
+                }
+
+                if (locked.Attempts.Any(a =>
+                    a.Operation == operationType &&
+                    a.Status == PaymentAttemptStatus.Initiated))
+                {
+                    throw new ConflictException(
+                        "concurrent_operation_in_progress",
+                        $"Another {operationType} operation is already in progress for this payment.");
+                }
+
+                var now = _clock.UtcNow;
+                var attemptNumber = locked.Attempts.Count + 1;
+                var attempt = locked.RecordAttempt(
+                    operationType,
+                    $"{locked.PublicId}:{operationKeySuffix}:{attemptNumber}",
+                    now);
+
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                await tx.CommitAsync(cancellationToken);
+
+                return (locked, attempt);
+            });
+        }
+        catch (Exception ex) when (ex is DomainException or BusinessRuleValidationException)
+        {
+            _dbContext.ChangeTracker.Clear();
+            if (claimedRecordId.HasValue)
+            {
+                var errorBody = JsonSerializer.Serialize(
+                    new { errorCode = (ex as DomainException)?.Code ?? "business_rule_violation", detail = ex.Message },
+                    JsonOptions);
+                await _idempotencyService.FailAsync(claimedRecordId.Value, 422, errorBody, cancellationToken);
+            }
+            throw;
+        }
+        catch (ConflictException ex)
+        {
+            _dbContext.ChangeTracker.Clear();
+            if (claimedRecordId.HasValue)
+            {
+                var errorBody = JsonSerializer.Serialize(
+                    new { errorCode = ex.Code, detail = ex.Message },
+                    JsonOptions);
+                await _idempotencyService.FailAsync(claimedRecordId.Value, 409, errorBody, cancellationToken);
+            }
+            throw;
+        }
     }
 
     private async Task<Payment> LoadOwnedPaymentAsync(

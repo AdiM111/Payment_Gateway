@@ -48,6 +48,8 @@ public sealed class PaymentGatewayDbContext : DbContext, IUnitOfWork, IOutboxWri
 
     public DbSet<EmailDeliveryRecord> EmailDeliveryRecords => Set<EmailDeliveryRecord>();
 
+    public DbSet<DatabaseBackupRecord> DatabaseBackupRecords => Set<DatabaseBackupRecord>();
+
     public PaymentGatewayDbContext(DbContextOptions<PaymentGatewayDbContext> options)
         : base(options)
     {

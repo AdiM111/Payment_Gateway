@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -12,11 +15,68 @@ using PaymentGateway.Infrastructure.Persistence.Context;
 
 namespace PaymentGateway.Infrastructure.Security;
 
+/// <summary>
+/// Process-ephemeral, bounded HMAC-SHA256 cache of already PBKDF2-verified merchant API secrets.
+/// Live DB queries still run on every request so revocation, expiry, rotation, and merchant suspension take effect immediately.
+/// </summary>
+public sealed class ApiCredentialVerificationCache
+{
+    private const int MaxEntries = 2048;
+    private static readonly TimeSpan EntryTtl = TimeSpan.FromSeconds(30);
+    private readonly byte[] _ephemeralKey = RandomNumberGenerator.GetBytes(32);
+    private readonly ConcurrentDictionary<string, CachedVerification> _entries = new(StringComparer.Ordinal);
+
+    public bool TryVerifyCached(string keyPrefix, string storedKeyHash, string rawSecret, DateTimeOffset utcNow)
+    {
+        if (!_entries.TryGetValue(keyPrefix, out var entry))
+        {
+            return false;
+        }
+
+        if (entry.ExpiresAtUtc <= utcNow ||
+            !string.Equals(entry.StoredKeyHash, storedKeyHash, StringComparison.Ordinal))
+        {
+            _entries.TryRemove(keyPrefix, out _);
+            return false;
+        }
+
+        var presentedMac = ComputeMac(rawSecret);
+        return CryptographicOperations.FixedTimeEquals(presentedMac, entry.SecretMac);
+    }
+
+    public void StoreVerified(string keyPrefix, string storedKeyHash, string rawSecret, DateTimeOffset utcNow)
+    {
+        if (_entries.Count >= MaxEntries)
+        {
+            foreach (var key in _entries.Keys.Take(MaxEntries / 4))
+            {
+                _entries.TryRemove(key, out _);
+            }
+        }
+
+        _entries[keyPrefix] = new CachedVerification(
+            storedKeyHash,
+            ComputeMac(rawSecret),
+            utcNow.Add(EntryTtl));
+    }
+
+    public void InvalidatePrefix(string keyPrefix) => _entries.TryRemove(keyPrefix, out _);
+
+    private byte[] ComputeMac(string rawSecret) =>
+        HMACSHA256.HashData(_ephemeralKey, Encoding.UTF8.GetBytes(rawSecret));
+
+    private sealed record CachedVerification(
+        string StoredKeyHash,
+        byte[] SecretMac,
+        DateTimeOffset ExpiresAtUtc);
+}
+
 public sealed class ApiCredentialService : IApiCredentialService
 {
     private readonly PaymentGatewayDbContext _dbContext;
     private readonly IApiKeyGenerator _keyGenerator;
     private readonly IApiKeyHasher _keyHasher;
+    private readonly ApiCredentialVerificationCache _verificationCache;
     private readonly IClock _clock;
     private readonly ICorrelationContext _correlationContext;
     private readonly IHostEnvironment _environment;
@@ -27,6 +87,7 @@ public sealed class ApiCredentialService : IApiCredentialService
         PaymentGatewayDbContext dbContext,
         IApiKeyGenerator keyGenerator,
         IApiKeyHasher keyHasher,
+        ApiCredentialVerificationCache verificationCache,
         IClock clock,
         ICorrelationContext correlationContext,
         IHostEnvironment environment,
@@ -36,6 +97,7 @@ public sealed class ApiCredentialService : IApiCredentialService
         _dbContext = dbContext;
         _keyGenerator = keyGenerator;
         _keyHasher = keyHasher;
+        _verificationCache = verificationCache;
         _clock = clock;
         _correlationContext = correlationContext;
         _environment = environment;
@@ -135,6 +197,7 @@ public sealed class ApiCredentialService : IApiCredentialService
             details: $"KeyPrefix={credential.KeyPrefix}"));
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+        _verificationCache.InvalidatePrefix(credential.KeyPrefix);
         return ToDto(credential, merchant.PublicId, now);
     }
 
@@ -197,6 +260,7 @@ public sealed class ApiCredentialService : IApiCredentialService
             details: $"OldCredential={oldCredential.PublicId};NewKeyPrefix={newCredential.KeyPrefix};Environment={(isLive ? "Live" : "Test")}"));
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+        _verificationCache.InvalidatePrefix(oldCredential.KeyPrefix);
 
         return new CreatedApiCredentialDto(
             ToDto(newCredential, merchant.PublicId, now),
@@ -215,24 +279,54 @@ public sealed class ApiCredentialService : IApiCredentialService
             return AuthenticatedMerchantResult.Fail("Invalid API key format.");
         }
 
-        var credential = await _dbContext.ApiCredentials
-            .FirstOrDefaultAsync(c => c.KeyPrefix == keyPrefix, cancellationToken);
+        // Single AsNoTracking SQL join projection checks revocation, expiry, and merchant status immediately on every request.
+        var authRow = await (
+            from c in _dbContext.ApiCredentials.AsNoTracking()
+            join m in _dbContext.Merchants.AsNoTracking() on c.MerchantId equals m.Id
+            where c.KeyPrefix == keyPrefix
+            select new
+            {
+                c.Id,
+                c.PublicId,
+                c.MerchantId,
+                c.KeyHash,
+                c.RevokedAtUtc,
+                c.ExpiresAtUtc,
+                c.LastUsedAtUtc,
+                c.Scopes,
+                MerchantPublicId = m.PublicId,
+                MerchantStatus = m.Status
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (credential is null || !_keyHasher.VerifySecret(secretPart, credential.KeyHash))
+        if (authRow is null)
         {
-            await RecordAuthFailureAsync(
-                credential?.MerchantId,
-                keyPrefix,
-                "invalid_api_key",
-                now,
-                cancellationToken);
+            await RecordAuthFailureAsync(null, keyPrefix, "invalid_api_key", now, cancellationToken);
             return AuthenticatedMerchantResult.Fail("Invalid API key.");
         }
 
-        if (credential.RevokedAtUtc is not null)
+        var isVerified = _verificationCache.TryVerifyCached(keyPrefix, authRow.KeyHash, secretPart, now);
+        if (!isVerified)
         {
+            if (!_keyHasher.VerifySecret(secretPart, authRow.KeyHash))
+            {
+                await RecordAuthFailureAsync(
+                    authRow.MerchantId,
+                    keyPrefix,
+                    "invalid_api_key",
+                    now,
+                    cancellationToken);
+                return AuthenticatedMerchantResult.Fail("Invalid API key.");
+            }
+
+            _verificationCache.StoreVerified(keyPrefix, authRow.KeyHash, secretPart, now);
+        }
+
+        if (authRow.RevokedAtUtc is not null)
+        {
+            _verificationCache.InvalidatePrefix(keyPrefix);
             await RecordAuthFailureAsync(
-                credential.MerchantId,
+                authRow.MerchantId,
                 keyPrefix,
                 "credential_revoked",
                 now,
@@ -240,10 +334,11 @@ public sealed class ApiCredentialService : IApiCredentialService
             return AuthenticatedMerchantResult.Fail("API credential has been revoked.");
         }
 
-        if (credential.ExpiresAtUtc.HasValue && credential.ExpiresAtUtc.Value <= now)
+        if (authRow.ExpiresAtUtc.HasValue && authRow.ExpiresAtUtc.Value <= now)
         {
+            _verificationCache.InvalidatePrefix(keyPrefix);
             await RecordAuthFailureAsync(
-                credential.MerchantId,
+                authRow.MerchantId,
                 keyPrefix,
                 "credential_expired",
                 now,
@@ -251,14 +346,10 @@ public sealed class ApiCredentialService : IApiCredentialService
             return AuthenticatedMerchantResult.Fail("API credential has expired.");
         }
 
-        var merchant = await _dbContext.Merchants
-            .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.Id == credential.MerchantId, cancellationToken);
-
-        if (merchant is null || merchant.Status != MerchantStatus.Active)
+        if (authRow.MerchantStatus != MerchantStatus.Active)
         {
             await RecordAuthFailureAsync(
-                credential.MerchantId,
+                authRow.MerchantId,
                 keyPrefix,
                 "merchant_inactive",
                 now,
@@ -266,17 +357,20 @@ public sealed class ApiCredentialService : IApiCredentialService
             return AuthenticatedMerchantResult.Fail("Merchant account is not active.");
         }
 
-        if (!credential.LastUsedAtUtc.HasValue || (now - credential.LastUsedAtUtc.Value) > TimeSpan.FromMinutes(1))
+        if (!authRow.LastUsedAtUtc.HasValue || (now - authRow.LastUsedAtUtc.Value) > TimeSpan.FromMinutes(1))
         {
-            credential.MarkUsed(now);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await _dbContext.ApiCredentials
+                .Where(c => c.Id == authRow.Id)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(c => c.LastUsedAtUtc, now),
+                    cancellationToken);
         }
 
-        var scopes = GatewayScopes.Parse(credential.Scopes);
+        var scopes = GatewayScopes.Parse(authRow.Scopes);
         return AuthenticatedMerchantResult.Success(
-            merchant.Id,
-            merchant.PublicId,
-            credential.PublicId,
+            authRow.MerchantId,
+            authRow.MerchantPublicId,
+            authRow.PublicId,
             scopes);
     }
 
